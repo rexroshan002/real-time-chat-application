@@ -501,10 +501,22 @@ export default function AuthScreen({ onAuthenticated }) {
             </button>
           </form>
 
-          <p className="mt-6 text-[12px] leading-relaxed" style={{ color: "var(--text-tertiary)" }}>
-            Open a second browser window with another <span className="font-mono">@username</span> to
-            message, react, and see typing indicators update in real time.
-          </p>
+          <div
+            className="mt-6 flex items-center justify-between gap-4 flex-wrap text-[12px] leading-relaxed"
+            style={{ color: "var(--text-tertiary)" }}
+          >
+            <span>
+              Real-time messaging with <span className="font-mono">@username</span> handles, file
+              sharing, and Buy Lists.
+            </span>
+            <a
+              href="./privacy.html"
+              className="hover:underline whitespace-nowrap shrink-0"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              Privacy Policy
+            </a>
+          </div>
         </section>
 
         {/* Right: Quiet architectural thread preview */}
@@ -606,7 +618,7 @@ export default function AuthScreen({ onAuthenticated }) {
                 color: "var(--text-secondary)",
               }}
             >
-              <span>Fandom match · 100 activities · 3D Wall of Fame · Live DMs</span>
+              <span>Username handles · File sharing · Buy lists · Live presence</span>
               <span className="font-mono" style={{ color: "var(--accent)" }}>
                 Realtime
               </span>

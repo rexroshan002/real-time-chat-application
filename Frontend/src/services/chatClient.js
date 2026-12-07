@@ -1090,74 +1090,37 @@ export const chatClient = {
       const { error: uploadErr } = await supabase.storage
         .from(SUPABASE_ATTACHMENTS_BUCKET)
         .upload(storagePath, file, {
-          upsert: false,
+          upsert: true,
+          cacheControl: "3600",
           contentType: mime,
         })
 
-      if (!uploadErr) {
-        // Prefer a 30-day signed URL (works on both private & public buckets), fallback to public URL
-        const { data: signedData } = await supabase.storage
-          .from(SUPABASE_ATTACHMENTS_BUCKET)
-          .createSignedUrl(storagePath, 60 * 60 * 24 * 30)
-
-        let url = signedData?.signedUrl || ""
-        if (!url) {
-          const { data: pubData } = supabase.storage
-            .from(SUPABASE_ATTACHMENTS_BUCKET)
-            .getPublicUrl(storagePath)
-          url = pubData?.publicUrl || ""
+      if (uploadErr) {
+        const msg = String(uploadErr.message || "")
+        if (msg.toLowerCase().includes("bucket")) {
+          throw new Error(
+            `Storage bucket "${SUPABASE_ATTACHMENTS_BUCKET}" was not found in Supabase Storage.`
+          )
         }
-
-        if (url) {
-          return {
-            url,
-            name: cleanFileName,
-            mime,
-            size: file.size,
-            storage: "supabase",
-          }
-        }
+        throw new Error(msg || "Could not upload file to Supabase Storage.")
       }
 
-      // Seamless fallback to authenticated Express upload route if Supabase bucket isn't created yet
-      const {
-        data: { session },
-      } = await supabase.auth.getSession()
-      const bearer = session?.access_token
-      if (bearer) {
-        const res = await fetch("/api/uploads", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${bearer}`,
-            "Content-Type": "application/octet-stream",
-            "X-File-Name": encodeURIComponent(cleanFileName),
-            "X-File-Type": mime,
-          },
-          body: file,
-        })
-        const data = await res.json().catch(() => ({}))
-        if (res.ok && data?.url) {
-          const fullUrl = data.url.startsWith("/")
-            ? `${window.location.origin}${data.url}`
-            : data.url
-          return {
-            url: fullUrl,
-            name: data.name || cleanFileName,
-            mime: data.mime || mime,
-            size: data.size || file.size,
-            storage: "server",
-          }
-        }
-        if (res.status === 413) {
-          throw new Error(data.error || `File exceeds the ${MAX_ATTACHMENT_LABEL} limit.`)
-        }
+      const { data: pubData } = supabase.storage
+        .from(SUPABASE_ATTACHMENTS_BUCKET)
+        .getPublicUrl(storagePath)
+
+      const publicUrl = pubData?.publicUrl || ""
+      if (!publicUrl || !publicUrl.startsWith("https://")) {
+        throw new Error("Could not generate a public download URL from Supabase Storage.")
       }
 
-      throw new Error(
-        uploadErr?.message?.toLowerCase().includes("bucket")
-          ? `Create a "${SUPABASE_ATTACHMENTS_BUCKET}" bucket in Supabase Storage to share files.`
-          : uploadErr?.message || "Could not upload file. Please try again."
-      )
+      return {
+        url: publicUrl,
+        name: cleanFileName,
+        mime,
+        size: file.size,
+        storage: "supabase",
+      }
     }
 
     // Local Realtime mode upload

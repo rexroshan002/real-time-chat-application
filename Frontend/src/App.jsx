@@ -49,7 +49,6 @@ export default function App() {
   const selectedConvIdRef = useRef(null)
   const typingTimersRef = useRef(new Map())
   const supabaseRefreshTimerRef = useRef(null)
-  const shownBucketHintRef = useRef(false)
 
   useEffect(() => {
     selectedConvIdRef.current = selectedConversationId
@@ -355,14 +354,6 @@ export default function App() {
         message_type: "text",
         reply_to_id,
       })
-      if (
-        uploaded.storage === "server" &&
-        chatClient.getMode() === "supabase" &&
-        !shownBucketHintRef.current
-      ) {
-        shownBucketHintRef.current = true
-        showToast("Tip: create a 'chat-attachments' bucket in Supabase Storage for permanent cloud files")
-      }
       return true
     } catch (err) {
       showToast(err?.message || "Failed to upload file.")

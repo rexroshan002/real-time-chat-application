@@ -103,6 +103,24 @@ export function getAttachmentKind(mime = "", name = "") {
   return "file"
 }
 
+export function isRelativeLegacyUploadUrl(url = "") {
+  return typeof url === "string" && /^\/api\/uploads\/[0-9a-f-]{36}$/i.test(url.trim())
+}
+
+export function getAttachmentDownloadUrl(attachment) {
+  if (!attachment?.url) return ""
+  try {
+    const parsed = new URL(attachment.url, window.location.origin)
+    if (parsed.pathname.includes("/storage/v1/object/")) {
+      parsed.searchParams.set("download", attachment.name || "attachment")
+      return parsed.toString()
+    }
+    return attachment.url
+  } catch {
+    return attachment.url
+  }
+}
+
 // Clean human-readable Markdown link format so messages stay readable everywhere
 // and never look like raw JSON even on older clients or exported text.
 export function encodeAttachmentBody({ name, size, url, caption = "" }) {

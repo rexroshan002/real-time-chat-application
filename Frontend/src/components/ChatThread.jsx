@@ -34,9 +34,11 @@ import {
 } from "../utils/formatters.js"
 import {
   formatBytes,
+  getAttachmentDownloadUrl,
   getAttachmentKind,
   getFileExtension,
   getMessagePreviewText,
+  isRelativeLegacyUploadUrl,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_LABEL,
   parseMessageAttachment,
@@ -84,11 +86,29 @@ function pickFileIcon(mime = "", ext = "") {
 
 function ImageAttachmentPreview({ attachment, isMine, onOpenLightbox }) {
   const [failed, setFailed] = useState(false)
+  const downloadHref = getAttachmentDownloadUrl(attachment)
 
   if (failed) {
-    return (
+    const isExpiredPreview = isRelativeLegacyUploadUrl(attachment.url)
+    return isExpiredPreview ? (
+      <div
+        className="flex items-center gap-2.5 px-3 py-2.5 rounded-[12px]"
+        style={{
+          backgroundColor: isMine ? "rgba(255,255,255,0.1)" : "var(--surface)",
+          color: isMine ? "var(--bubble-out-fg)" : "var(--text-secondary)",
+        }}
+      >
+        <FileImage className="w-4 h-4 shrink-0 opacity-75" />
+        <div className="min-w-0">
+          <div className="text-[12.5px] font-medium truncate">{attachment.name}</div>
+          <div className="text-[11px] opacity-75">
+            Sent before cloud storage — re-send file
+          </div>
+        </div>
+      </div>
+    ) : (
       <a
-        href={attachment.url}
+        href={downloadHref}
         download={attachment.name}
         target="_blank"
         rel="noopener noreferrer"
@@ -126,6 +146,7 @@ function ImageAttachmentPreview({ attachment, isMine, onOpenLightbox }) {
 
 function MessageAttachmentContent({ attachment, isMine, onOpenLightbox }) {
   const Icon = pickFileIcon(attachment.mime, attachment.ext)
+  const downloadHref = getAttachmentDownloadUrl(attachment)
 
   return (
     <div className="space-y-1.5 min-w-[200px] max-w-[320px]">
@@ -163,7 +184,7 @@ function MessageAttachmentContent({ attachment, isMine, onOpenLightbox }) {
 
       {attachment.kind === "file" && (
         <a
-          href={attachment.url}
+          href={downloadHref}
           download={attachment.name}
           target="_blank"
           rel="noopener noreferrer"
@@ -205,7 +226,7 @@ function MessageAttachmentContent({ attachment, isMine, onOpenLightbox }) {
         <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] font-mono tabular-nums opacity-75">
           <span className="truncate">{attachment.name}</span>
           <a
-            href={attachment.url}
+            href={downloadHref}
             download={attachment.name}
             target="_blank"
             rel="noopener noreferrer"
@@ -1501,7 +1522,7 @@ export default function ChatThread({
               <span aria-hidden="true">·</span>
               <span>{formatBytes(lightboxAttachment.size)}</span>
               <a
-                href={lightboxAttachment.url}
+                href={getAttachmentDownloadUrl(lightboxAttachment)}
                 download={lightboxAttachment.name}
                 target="_blank"
                 rel="noopener noreferrer"
