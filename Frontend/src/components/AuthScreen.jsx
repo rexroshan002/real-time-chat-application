@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
 import { ArrowRight, Check, Eye, EyeOff, Heart, Loader2, X } from "lucide-react"
 import ThemeSwitcher from "./ThemeSwitcher.jsx"
+import RelayLogo from "./RelayLogo.jsx"
 import { chatClient } from "../services/chatClient.js"
 import { AVATAR_TONE_STYLES } from "../utils/formatters.js"
 
@@ -29,7 +30,7 @@ function GoogleMark() {
   )
 }
 
-export default function AuthScreen({ onAuthenticated, onNeedsSchemaSetup }) {
+export default function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState("login") // "login" | "signup"
   const [identifier, setIdentifier] = useState("")
   const [fullName, setFullName] = useState("")
@@ -100,9 +101,7 @@ export default function AuthScreen({ onAuthenticated, onNeedsSchemaSetup }) {
     setGoogleLoading(true)
     try {
       const res = await chatClient.signInWithGoogle()
-      if (res.needsSchemaSetup) {
-        onNeedsSchemaSetup()
-      } else if (res.profile) {
+      if (res.profile) {
         onAuthenticated(res.profile, { needsUsernameSetup: res.needsUsernameSetup })
       }
     } catch (err) {
@@ -121,9 +120,7 @@ export default function AuthScreen({ onAuthenticated, onNeedsSchemaSetup }) {
     try {
       if (mode === "login") {
         const res = await chatClient.signIn({ identifier, password })
-        if (res.needsSchemaSetup) {
-          onNeedsSchemaSetup()
-        } else if (res.profile) {
+        if (res.profile) {
           onAuthenticated(res.profile)
         }
       } else {
@@ -142,8 +139,6 @@ export default function AuthScreen({ onAuthenticated, onNeedsSchemaSetup }) {
         })
         if (res.needsEmailConfirmation) {
           setConfirmationSent(true)
-        } else if (res.needsSchemaSetup) {
-          onNeedsSchemaSetup()
         } else if (res.profile) {
           onAuthenticated(res.profile)
         }
@@ -168,16 +163,7 @@ export default function AuthScreen({ onAuthenticated, onNeedsSchemaSetup }) {
     >
       {/* Minimal top header */}
       <header className="w-full max-w-[1160px] mx-auto px-6 h-16 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
-          <span
-            className="w-6 h-6 rounded-[7px] flex items-center justify-center font-heading font-bold text-xs"
-            style={{ backgroundColor: "var(--brand)", color: "var(--brand-fg)" }}
-            aria-hidden="true"
-          >
-            R
-          </span>
-          <span className="font-heading font-semibold text-[15px] tracking-tight">Relay</span>
-        </div>
+        <RelayLogo size={26} showWordmark />
         <ThemeSwitcher />
       </header>
 
@@ -620,7 +606,7 @@ export default function AuthScreen({ onAuthenticated, onNeedsSchemaSetup }) {
                 color: "var(--text-secondary)",
               }}
             >
-              <span>Username handles · Threaded replies · Reactions · Live presence</span>
+              <span>Fandom match · 100 activities · 3D Wall of Fame · Live DMs</span>
               <span className="font-mono" style={{ color: "var(--accent)" }}>
                 Realtime
               </span>

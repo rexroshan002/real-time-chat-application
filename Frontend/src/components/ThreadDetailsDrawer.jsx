@@ -14,6 +14,7 @@ import {
   formatRelativeLastSeen,
   getConversationDisplay,
 } from "../utils/formatters.js"
+import { getMessagePreviewText } from "../utils/attachments.js"
 
 export default function ThreadDetailsDrawer({
   currentUser,
@@ -40,7 +41,7 @@ export default function ThreadDetailsDrawer({
     const q = searchQuery.trim().toLowerCase()
     if (!q) return []
     return messages
-      .filter((m) => !m.deleted_at && m.body && m.body.toLowerCase().includes(q))
+      .filter((m) => !m.deleted_at && getMessagePreviewText(m).toLowerCase().includes(q))
       .slice(-20)
       .reverse()
   }, [messages, searchQuery])
@@ -260,7 +261,9 @@ export default function ThreadDetailsDrawer({
                         {formatMessageTime(m.created_at)}
                       </span>
                     </div>
-                    <p className="text-[12.5px] truncate mt-0.5">{m.body}</p>
+                    <p className="text-[12.5px] truncate mt-0.5">
+                      {getMessagePreviewText(m)}
+                    </p>
                   </button>
                 ))
               )}

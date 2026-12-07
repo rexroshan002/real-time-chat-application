@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import {
   BellOff,
   ChevronDown,
+  ListChecks,
   LogOut,
   Pin,
   Plus,
@@ -10,6 +11,7 @@ import {
   X,
 } from "lucide-react"
 import Avatar from "./Avatar.jsx"
+import RelayLogo from "./RelayLogo.jsx"
 import ThemeSwitcher from "./ThemeSwitcher.jsx"
 import UserDirectoryList from "./UserDirectoryList.jsx"
 import {
@@ -17,6 +19,7 @@ import {
   getConversationDisplay,
   isNoteActive,
 } from "../utils/formatters.js"
+import { getMessagePreviewText } from "../utils/attachments.js"
 
 const FILTER_TABS = [
   { id: "all", label: "Primary" },
@@ -33,6 +36,9 @@ export default function InboxSidebar({
   selectedConversationId,
   onlineUserIds,
   typingByConversation,
+  activeView = "chats",
+  checklistCount = 0,
+  onToggleListsView,
   onSelectConversation,
   onStartDmWithUser,
   onOpenCompose,
@@ -130,30 +136,51 @@ export default function InboxSidebar({
         className="h-14 px-4 flex items-center justify-between shrink-0"
         style={{ borderBottom: "1px solid var(--border-subtle)" }}
       >
-        <button
-          type="button"
-          onClick={onOpenProfile}
-          className="inline-flex items-center gap-2 min-w-0 py-1 px-1.5 -ml-1.5 rounded-[10px] transition-colors hover:bg-[var(--surface-hover)]"
-        >
-          <Avatar profile={currentUser} size="sm" isOnline />
-          <span className="font-heading font-semibold text-[15px] tracking-tight truncate">
-            {currentUser.username}
-          </span>
-          <ChevronDown
-            className="w-3.5 h-3.5 shrink-0"
-            style={{ color: "var(--text-tertiary)" }}
-          />
-        </button>
+        <div className="flex items-center gap-2 min-w-0">
+          <RelayLogo size={24} className="shrink-0" />
+          <button
+            type="button"
+            onClick={onOpenProfile}
+            className="inline-flex items-center gap-2 min-w-0 py-1 px-1.5 rounded-[10px] transition-colors hover:bg-[var(--surface-hover)]"
+          >
+            <Avatar profile={currentUser} size="xs" isOnline />
+            <span className="font-heading font-semibold text-[14.5px] tracking-tight truncate">
+              {currentUser.username}
+            </span>
+            <ChevronDown
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-tertiary)" }}
+            />
+          </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={onOpenCompose}
-          aria-label="New message"
-          title="New message"
-          className="relay-icon-btn w-9 h-9 flex items-center justify-center shrink-0"
-        >
-          <SquarePen className="w-[18px] h-[18px]" strokeWidth={1.8} />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleListsView}
+            aria-label="Buy Lists"
+            aria-pressed={activeView === "lists"}
+            title={`Buy Lists (${checklistCount})`}
+            className="relay-icon-btn h-9 px-2.5 flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap"
+            style={{
+              backgroundColor: activeView === "lists" ? "var(--brand)" : undefined,
+              color: activeView === "lists" ? "var(--brand-fg)" : undefined,
+            }}
+          >
+            <ListChecks className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+            <span>Lists</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenCompose}
+            aria-label="New message"
+            title="New message"
+            className="relay-icon-btn w-9 h-9 flex items-center justify-center shrink-0"
+          >
+            <SquarePen className="w-[18px] h-[18px]" strokeWidth={1.8} />
+          </button>
+        </div>
       </div>
 
       {/* Segmented Inbox & People Directory Tabs */}
@@ -374,13 +401,7 @@ export default function InboxSidebar({
                         : conv.is_group && conv.last_message.sender?.username
                         ? `${conv.last_message.sender.username}: `
                         : ""
-                    if (conv.last_message.deleted_at) {
-                      previewText = `${prefix}Unsent a message`
-                    } else if (conv.last_message.message_type === "heart") {
-                      previewText = `${prefix}Sent a heart`
-                    } else {
-                      previewText = `${prefix}${conv.last_message.body}`
-                    }
+                    previewText = `${prefix}${getMessagePreviewText(conv.last_message)}`
                   }
 
                   return (

@@ -2,16 +2,29 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import {
   ArrowLeft,
   ArrowUp,
+  Download,
+  File as FileIcon,
+  FileArchive,
+  FileAudio,
+  FileCode,
+  FileImage,
+  FileText,
+  FileVideo,
   Heart,
+  ListChecks,
+  Loader2,
   MessageSquarePlus,
   PanelRight,
+  Paperclip,
   Reply,
+  Share2,
   Smile,
   SmilePlus,
   Trash2,
   X,
 } from "lucide-react"
 import Avatar from "./Avatar.jsx"
+import ThinkingOrbsLoader from "./ThinkingOrbsLoader.jsx"
 import {
   formatDateDivider,
   formatMessageTime,
@@ -19,9 +32,329 @@ import {
   getConversationDisplay,
   isSameDay,
 } from "../utils/formatters.js"
+import {
+  formatBytes,
+  getAttachmentKind,
+  getFileExtension,
+  getMessagePreviewText,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_LABEL,
+  parseMessageAttachment,
+  parseSharedChecklist,
+} from "../utils/attachments.js"
+import { downloadChecklistText, getWhatsAppShareUrl } from "../utils/checklists.js"
 
 const QUICK_REACTIONS = ["❤️", "😂", "😮", "😢", "🔥", "👍"]
 const COMPOSER_EMOJIS = ["😊", "😂", "❤️", "🔥", "👏", "🙌", "✨", "👀", "💯", "🎉", "👍", "🙏"]
+
+function pickFileIcon(mime = "", ext = "") {
+  const lowerMime = String(mime || "").toLowerCase()
+  const lowerExt = String(ext || "").toLowerCase()
+  if (lowerMime.startsWith("image/")) return FileImage
+  if (lowerMime.startsWith("video/")) return FileVideo
+  if (lowerMime.startsWith("audio/")) return FileAudio
+  if (
+    lowerMime.includes("zip") ||
+    lowerMime.includes("tar") ||
+    lowerMime.includes("rar") ||
+    lowerMime.includes("7z") ||
+    ["zip", "rar", "7z", "tar", "gz"].includes(lowerExt)
+  ) {
+    return FileArchive
+  }
+  if (
+    lowerMime.includes("json") ||
+    lowerMime.includes("javascript") ||
+    lowerMime.includes("xml") ||
+    ["js", "jsx", "ts", "tsx", "py", "json", "css", "html", "sql", "md", "yml"].includes(lowerExt)
+  ) {
+    return FileCode
+  }
+  if (
+    lowerMime.includes("pdf") ||
+    lowerMime.startsWith("text/") ||
+    lowerMime.includes("word") ||
+    lowerMime.includes("document") ||
+    ["pdf", "doc", "docx", "txt", "csv", "rtf"].includes(lowerExt)
+  ) {
+    return FileText
+  }
+  return FileIcon
+}
+
+function ImageAttachmentPreview({ attachment, isMine, onOpenLightbox }) {
+  const [failed, setFailed] = useState(false)
+
+  if (failed) {
+    return (
+      <a
+        href={attachment.url}
+        download={attachment.name}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="flex items-center gap-2.5 px-3 py-2.5 rounded-[12px] transition-opacity hover:opacity-85"
+        style={{
+          backgroundColor: isMine ? "rgba(255,255,255,0.12)" : "var(--surface)",
+          color: isMine ? "var(--bubble-out-fg)" : "var(--text)",
+        }}
+      >
+        <FileImage className="w-4 h-4 shrink-0" />
+        <span className="text-[12.5px] font-medium truncate">{attachment.name}</span>
+        <Download className="w-3.5 h-3.5 shrink-0 ml-auto" />
+      </a>
+    )
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpenLightbox(attachment)}
+      className="block overflow-hidden rounded-[12px] text-left focus-visible:outline-none"
+      aria-label={`View image ${attachment.name}`}
+    >
+      <img
+        src={attachment.url}
+        alt={attachment.name}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className="max-h-[280px] max-w-full w-auto object-cover rounded-[12px] block"
+        loading="lazy"
+      />
+    </button>
+  )
+}
+
+function MessageAttachmentContent({ attachment, isMine, onOpenLightbox }) {
+  const Icon = pickFileIcon(attachment.mime, attachment.ext)
+
+  return (
+    <div className="space-y-1.5 min-w-[200px] max-w-[320px]">
+      {attachment.kind === "image" && (
+        <ImageAttachmentPreview
+          attachment={attachment}
+          isMine={isMine}
+          onOpenLightbox={onOpenLightbox}
+        />
+      )}
+
+      {attachment.kind === "video" && (
+        <video
+          src={attachment.url}
+          controls
+          preload="metadata"
+          className="max-h-[260px] w-full rounded-[12px] bg-black"
+        />
+      )}
+
+      {attachment.kind === "audio" && (
+        <div
+          className="p-2.5 rounded-[12px] space-y-2"
+          style={{
+            backgroundColor: isMine ? "rgba(255,255,255,0.12)" : "var(--surface)",
+          }}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <FileAudio className="w-4 h-4 shrink-0" />
+            <span className="text-[12.5px] font-medium truncate">{attachment.name}</span>
+          </div>
+          <audio src={attachment.url} controls preload="metadata" className="w-full h-8" />
+        </div>
+      )}
+
+      {attachment.kind === "file" && (
+        <a
+          href={attachment.url}
+          download={attachment.name}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-3 px-3 py-2.5 rounded-[12px] transition-opacity hover:opacity-85"
+          style={{
+            backgroundColor: isMine ? "rgba(255,255,255,0.12)" : "var(--surface)",
+            border: isMine
+              ? "1px solid rgba(255,255,255,0.16)"
+              : "1px solid var(--border-subtle)",
+            color: isMine ? "var(--bubble-out-fg)" : "var(--text)",
+          }}
+        >
+          <div
+            className="w-9 h-9 rounded-[9px] flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: isMine ? "rgba(255,255,255,0.14)" : "var(--surface-subtle)",
+            }}
+          >
+            <Icon className="w-4 h-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px] font-medium truncate">{attachment.name}</div>
+            <div
+              className="text-[11px] font-mono tabular-nums mt-0.5 flex items-center gap-1.5"
+              style={{
+                color: isMine ? "rgba(255,255,255,0.75)" : "var(--text-tertiary)",
+              }}
+            >
+              <span>{attachment.ext}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatBytes(attachment.size)}</span>
+            </div>
+          </div>
+          <Download className="w-4 h-4 shrink-0 opacity-80" />
+        </a>
+      )}
+
+      {attachment.kind !== "file" && (
+        <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] font-mono tabular-nums opacity-75">
+          <span className="truncate">{attachment.name}</span>
+          <a
+            href={attachment.url}
+            download={attachment.name}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 shrink-0 hover:underline"
+            style={{ color: "inherit" }}
+          >
+            <span>{formatBytes(attachment.size)}</span>
+            <Download className="w-3 h-3" />
+          </a>
+        </div>
+      )}
+
+      {attachment.caption && (
+        <div className="text-[14px] leading-[1.48] whitespace-pre-wrap break-words pt-0.5">
+          {attachment.caption}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function SharedChecklistBubble({ checklist, isMine, onSaveSharedChecklist }) {
+  const [localItems, setLocalItems] = useState(() => checklist.items)
+  const doneCount = localItems.filter((i) => i.checked).length
+  const totalCount = localItems.length
+  const listForExport = { title: checklist.title, items: localItems }
+
+  function toggleLocal(idx) {
+    setLocalItems((prev) =>
+      prev.map((item, i) => (i === idx ? { ...item, checked: !item.checked } : item))
+    )
+  }
+
+  return (
+    <div className="min-w-[230px] max-w-[320px] space-y-2.5 p-1">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <ListChecks className="w-4 h-4 shrink-0" />
+          <span className="font-heading font-semibold text-[13.5px] truncate">
+            {checklist.title}
+          </span>
+        </div>
+        <span className="text-[11px] font-mono tabular-nums opacity-75 shrink-0">
+          {doneCount}/{totalCount}
+        </span>
+      </div>
+
+      <div className="space-y-1.5">
+        {localItems.slice(0, 8).map((item, idx) => (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => toggleLocal(idx)}
+            className="w-full flex items-center gap-2 text-left text-[13px] transition-opacity hover:opacity-85"
+          >
+            <span
+              className={`w-4 h-4 rounded-[5px] flex items-center justify-center shrink-0 ${
+                item.checked ? "animate-check-bounce" : ""
+              }`}
+              style={{
+                backgroundColor: item.checked
+                  ? isMine
+                    ? "rgba(255,255,255,0.92)"
+                    : "var(--accent)"
+                  : "transparent",
+                border: item.checked
+                  ? "none"
+                  : isMine
+                  ? "1.5px solid rgba(255,255,255,0.45)"
+                  : "1.5px solid var(--border)",
+              }}
+            >
+              {item.checked && (
+                <svg
+                  className="w-3 h-3"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  style={{ color: isMine ? "var(--bubble-out)" : "#ffffff" }}
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M3.2 8.4L6.5 11.6L12.8 4.6"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="animate-check-stroke"
+                  />
+                </svg>
+              )}
+            </span>
+            <span
+              className="truncate flex-1"
+              style={{
+                textDecoration: item.checked ? "line-through" : "none",
+                opacity: item.checked ? 0.6 : 1,
+              }}
+            >
+              {item.title}
+              {item.qty > 1 ? ` ×${item.qty}` : ""}
+            </span>
+          </button>
+        ))}
+        {localItems.length > 8 && (
+          <div className="text-[11px] font-mono opacity-70">
+            +{localItems.length - 8} more items
+          </div>
+        )}
+      </div>
+
+      <div
+        className="pt-2 flex items-center justify-between gap-2 text-[11.5px] font-medium"
+        style={{
+          borderTop: isMine
+            ? "1px solid rgba(255,255,255,0.16)"
+            : "1px solid var(--border-subtle)",
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => onSaveSharedChecklist?.(listForExport)}
+          className="hover:underline whitespace-nowrap"
+        >
+          Save to Lists
+        </button>
+        <div className="flex items-center gap-2.5 shrink-0">
+          <a
+            href={getWhatsAppShareUrl(listForExport)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1 hover:underline whitespace-nowrap"
+            style={{ color: "inherit" }}
+          >
+            <Share2 className="w-3 h-3" />
+            <span>WhatsApp</span>
+          </a>
+          <button
+            type="button"
+            onClick={() => downloadChecklistText(listForExport)}
+            className="inline-flex items-center gap-1 hover:underline whitespace-nowrap"
+          >
+            <Download className="w-3 h-3" />
+            <span>.txt</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 export default function ChatThread({
   currentUser,
@@ -35,6 +368,8 @@ export default function ChatThread({
   onBackMobile,
   onToggleDetails,
   onSendMessage,
+  onSendAttachment,
+  onSaveSharedChecklist,
   onUnsendMessage,
   onToggleReaction,
   onTypingChange,
@@ -45,9 +380,15 @@ export default function ChatThread({
   const [openReactionForId, setOpenReactionForId] = useState(null)
   const [showEmojiTray, setShowEmojiTray] = useState(false)
   const [sending, setSending] = useState(false)
+  const [pendingFile, setPendingFile] = useState(null)
+  const [pendingPreviewUrl, setPendingPreviewUrl] = useState("")
+  const [fileError, setFileError] = useState("")
+  const [isDraggingFile, setIsDraggingFile] = useState(false)
+  const [lightboxAttachment, setLightboxAttachment] = useState(null)
 
   const scrollEndRef = useRef(null)
   const textareaRef = useRef(null)
+  const fileInputRef = useRef(null)
   const typingTimeoutRef = useRef(null)
   const isTypingSentRef = useRef(false)
   const messageRefs = useRef(new Map())
@@ -57,11 +398,28 @@ export default function ChatThread({
     [conversation, currentUser.id]
   )
 
+  // Manage local Object URL for pending image preview
+  useEffect(() => {
+    if (!pendingFile) {
+      setPendingPreviewUrl("")
+      return
+    }
+    if (getAttachmentKind(pendingFile.type) === "image") {
+      const objUrl = URL.createObjectURL(pendingFile)
+      setPendingPreviewUrl(objUrl)
+      return () => URL.revokeObjectURL(objUrl)
+    }
+    setPendingPreviewUrl("")
+  }, [pendingFile])
+
   // Reset composer state when switching conversations
   useEffect(() => {
     setReplyTarget(null)
     setOpenReactionForId(null)
     setShowEmojiTray(false)
+    setPendingFile(null)
+    setFileError("")
+    setLightboxAttachment(null)
     if (isTypingSentRef.current) {
       isTypingSentRef.current = false
     }
@@ -85,17 +443,56 @@ export default function ChatThread({
     }
   }, [highlightedMessageId])
 
-  // Close popovers on outside click / Escape
+  // Close popovers on Escape
   useEffect(() => {
     function handleKey(e) {
       if (e.key === "Escape") {
         setOpenReactionForId(null)
         setShowEmojiTray(false)
+        setLightboxAttachment(null)
       }
     }
     window.addEventListener("keydown", handleKey)
     return () => window.removeEventListener("keydown", handleKey)
   }, [])
+
+  function stageSelectedFile(file) {
+    setFileError("")
+    if (!file) return
+    if (file.size <= 0) {
+      setFileError("Cannot attach an empty file.")
+      return
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      setFileError(
+        `"${file.name}" is ${formatBytes(file.size)}. Maximum file size is ${MAX_ATTACHMENT_LABEL}.`
+      )
+      return
+    }
+    setPendingFile(file)
+    textareaRef.current?.focus()
+  }
+
+  function handleFileInputChange(e) {
+    const file = e.target.files?.[0]
+    e.target.value = ""
+    if (file) stageSelectedFile(file)
+  }
+
+  function handlePaste(e) {
+    const items = e.clipboardData?.items
+    if (!items) return
+    for (const item of items) {
+      if (item.kind === "file") {
+        const file = item.getAsFile()
+        if (file) {
+          e.preventDefault()
+          stageSelectedFile(file)
+          return
+        }
+      }
+    }
+  }
 
   function handleDraftChange(val) {
     setDraft(val)
@@ -118,14 +515,14 @@ export default function ChatThread({
     }
   }
 
-  async function submitTextMessage() {
+  async function submitMessage() {
     const clean = draft.trim()
-    if (!clean || !conversation || sending) return
+    if ((!clean && !pendingFile) || !conversation || sending) return
+
     setSending(true)
-    setDraft("")
+    setFileError("")
     const replyId = replyTarget?.id || null
-    setReplyTarget(null)
-    setShowEmojiTray(false)
+    const fileToSend = pendingFile
 
     if (isTypingSentRef.current) {
       isTypingSentRef.current = false
@@ -134,11 +531,28 @@ export default function ChatThread({
     }
 
     try {
-      await onSendMessage(conversation.id, {
-        body: clean,
-        message_type: "text",
-        reply_to_id: replyId,
-      })
+      if (fileToSend && onSendAttachment) {
+        const ok = await onSendAttachment(conversation.id, {
+          file: fileToSend,
+          caption: clean,
+          reply_to_id: replyId,
+        })
+        if (ok) {
+          setPendingFile(null)
+          setDraft("")
+          setReplyTarget(null)
+          setShowEmojiTray(false)
+        }
+      } else if (clean) {
+        setDraft("")
+        setReplyTarget(null)
+        setShowEmojiTray(false)
+        await onSendMessage(conversation.id, {
+          body: clean,
+          message_type: "text",
+          reply_to_id: replyId,
+        })
+      }
     } finally {
       setSending(false)
       textareaRef.current?.focus()
@@ -164,7 +578,7 @@ export default function ChatThread({
   function handleComposerKeyDown(e) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault()
-      submitTextMessage()
+      submitMessage()
     }
   }
 
@@ -219,11 +633,12 @@ export default function ChatThread({
           Your messages
         </h2>
         <p
-          className="mt-1.5 text-[13.5px] max-w-[300px] leading-relaxed"
+          className="mt-1.5 text-[13.5px] max-w-[320px] leading-relaxed"
           style={{ color: "var(--text-secondary)" }}
         >
           Select a thread from your inbox or start a new conversation with any{" "}
-          <span className="font-mono">@username</span>.
+          <span className="font-mono">@username</span>. Share text, reactions, or any file up to{" "}
+          <span className="font-mono tabular-nums">{MAX_ATTACHMENT_LABEL}</span>.
         </p>
         <button
           type="button"
@@ -247,15 +662,54 @@ export default function ChatThread({
     ? "Active now"
     : formatRelativeLastSeen(display.otherProfile?.last_seen_at)
 
+  const canSend = draft.trim().length > 0 || Boolean(pendingFile)
+  const PendingIcon = pendingFile
+    ? pickFileIcon(pendingFile.type, getFileExtension(pendingFile.name))
+    : FileIcon
+
   return (
     <main
-      className="flex-1 h-full flex flex-col min-w-0"
+      className="flex-1 h-full flex flex-col min-w-0 relative"
       style={{ backgroundColor: "var(--bg)" }}
       onClick={() => {
         if (openReactionForId) setOpenReactionForId(null)
         if (showEmojiTray) setShowEmojiTray(false)
       }}
+      onDragOver={(e) => {
+        e.preventDefault()
+        if (!isDraggingFile) setIsDraggingFile(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setIsDraggingFile(false)
+        const droppedFile = e.dataTransfer?.files?.[0]
+        if (droppedFile) stageSelectedFile(droppedFile)
+      }}
     >
+      {/* Drag-and-drop overlay */}
+      {isDraggingFile && (
+        <div
+          className="absolute inset-3 z-30 rounded-[18px] flex flex-col items-center justify-center pointer-events-none"
+          style={{
+            backgroundColor: "var(--surface)",
+            opacity: 0.94,
+            border: "2px dashed var(--accent)",
+          }}
+        >
+          <Paperclip className="w-7 h-7 mb-2" style={{ color: "var(--accent)" }} />
+          <div className="font-heading font-semibold text-[15px]">Drop file to attach</div>
+          <div
+            className="text-[12.5px] mt-1 font-mono tabular-nums"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Any format · up to {MAX_ATTACHMENT_LABEL}
+          </div>
+        </div>
+      )}
+
       {/* Thread Header */}
       <header
         className="h-14 px-4 flex items-center justify-between gap-3 shrink-0"
@@ -325,21 +779,8 @@ export default function ChatThread({
       {/* Message Stream */}
       <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
         {loadingMessages ? (
-          <div className="space-y-4 max-w-[760px] mx-auto">
-            {[0, 1, 2, 3].map((i) => (
-              <div
-                key={i}
-                className={`flex ${i % 2 === 1 ? "justify-end" : "justify-start"}`}
-              >
-                <div
-                  className="h-10 rounded-[18px] animate-pulse"
-                  style={{
-                    width: i % 2 === 1 ? "46%" : "58%",
-                    backgroundColor: "var(--surface-raised)",
-                  }}
-                />
-              </div>
-            ))}
+          <div className="h-full flex items-center justify-center">
+            <ThinkingOrbsLoader compact label="Loading conversation…" />
           </div>
         ) : (
           <div className="max-w-[780px] mx-auto flex flex-col">
@@ -423,6 +864,9 @@ export default function ChatThread({
               }
 
               const isHeartOnly = !msg.deleted_at && msg.message_type === "heart"
+              const attachment = !msg.deleted_at ? parseMessageAttachment(msg.body) : null
+              const sharedChecklist =
+                !msg.deleted_at && !attachment ? parseSharedChecklist(msg.body) : null
               const isHighlighted = highlightedMessageId === msg.id
 
               return (
@@ -557,9 +1001,7 @@ export default function ChatThread({
                           <span>
                             {msg.reply_to.deleted_at
                               ? "Unsent message"
-                              : msg.reply_to.message_type === "heart"
-                              ? "❤️"
-                              : msg.reply_to.body}
+                              : getMessagePreviewText(msg.reply_to)}
                           </span>
                         </button>
                       )}
@@ -587,6 +1029,46 @@ export default function ChatThread({
                           >
                             <Heart className="w-10 h-10 fill-rose-500 text-rose-500" />
                           </button>
+                        ) : attachment ? (
+                          <div
+                            onDoubleClick={() => onToggleReaction(msg.id, "❤️")}
+                            title={`${formatMessageTime(msg.created_at)} · Double-click to react`}
+                            className={`p-2 ${radiusClass}`}
+                            style={{
+                              backgroundColor: isMine
+                                ? "var(--bubble-out)"
+                                : "var(--bubble-in)",
+                              color: isMine
+                                ? "var(--bubble-out-fg)"
+                                : "var(--bubble-in-fg)",
+                            }}
+                          >
+                            <MessageAttachmentContent
+                              attachment={attachment}
+                              isMine={isMine}
+                              onOpenLightbox={setLightboxAttachment}
+                            />
+                          </div>
+                        ) : sharedChecklist ? (
+                          <div
+                            onDoubleClick={() => onToggleReaction(msg.id, "❤️")}
+                            title={`${formatMessageTime(msg.created_at)} · Double-click to react`}
+                            className={`px-3 py-2.5 ${radiusClass}`}
+                            style={{
+                              backgroundColor: isMine
+                                ? "var(--bubble-out)"
+                                : "var(--bubble-in)",
+                              color: isMine
+                                ? "var(--bubble-out-fg)"
+                                : "var(--bubble-in-fg)",
+                            }}
+                          >
+                            <SharedChecklistBubble
+                              checklist={sharedChecklist}
+                              isMine={isMine}
+                              onSaveSharedChecklist={onSaveSharedChecklist}
+                            />
+                          </div>
                         ) : (
                           <div
                             onDoubleClick={() => onToggleReaction(msg.id, "❤️")}
@@ -763,6 +1245,28 @@ export default function ChatThread({
         }}
       >
         <div className="max-w-[780px] mx-auto">
+          {/* File size / validation error banner */}
+          {fileError && (
+            <div
+              role="alert"
+              className="animate-origin-in mb-2 px-3.5 py-2 rounded-[12px] flex items-center justify-between gap-3 text-[12.5px]"
+              style={{
+                backgroundColor: "var(--danger-soft)",
+                color: "var(--danger)",
+              }}
+            >
+              <span>{fileError}</span>
+              <button
+                type="button"
+                onClick={() => setFileError("")}
+                aria-label="Dismiss file error"
+                className="w-6 h-6 flex items-center justify-center rounded-full shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Active reply banner */}
           {replyTarget && (
             <div
@@ -783,7 +1287,7 @@ export default function ChatThread({
                   className="text-[12.5px] truncate mt-0.5"
                   style={{ color: "var(--text-tertiary)" }}
                 >
-                  {replyTarget.message_type === "heart" ? "❤️" : replyTarget.body}
+                  {getMessagePreviewText(replyTarget)}
                 </div>
               </div>
               <button
@@ -797,7 +1301,60 @@ export default function ChatThread({
             </div>
           )}
 
-          {/* Input pill container */}
+          {/* Staged file attachment preview */}
+          {pendingFile && (
+            <div
+              className="animate-origin-in mb-2 px-3 py-2 rounded-[12px] flex items-center justify-between gap-3"
+              style={{
+                backgroundColor: "var(--surface-subtle)",
+                border: "1px solid var(--border-subtle)",
+              }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {pendingPreviewUrl ? (
+                  <img
+                    src={pendingPreviewUrl}
+                    alt={pendingFile.name}
+                    className="w-10 h-10 rounded-[8px] object-cover shrink-0"
+                  />
+                ) : (
+                  <div
+                    className="w-10 h-10 rounded-[8px] flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: "var(--surface)",
+                      border: "1px solid var(--border-subtle)",
+                    }}
+                  >
+                    <PendingIcon className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium truncate">{pendingFile.name}</div>
+                  <div
+                    className="text-[11.5px] font-mono tabular-nums flex items-center gap-1.5"
+                    style={{ color: "var(--text-tertiary)" }}
+                  >
+                    <span>{getFileExtension(pendingFile.name)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatBytes(pendingFile.size)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>Max {MAX_ATTACHMENT_LABEL}</span>
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPendingFile(null)}
+                disabled={sending}
+                aria-label="Remove attachment"
+                className="relay-icon-btn w-7 h-7 flex items-center justify-center shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Input container */}
           <div className="relative">
             {showEmojiTray && (
               <div
@@ -825,8 +1382,18 @@ export default function ChatThread({
               </div>
             )}
 
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="*/*"
+              onChange={handleFileInputChange}
+              className="hidden"
+              aria-hidden="true"
+              tabIndex={-1}
+            />
+
             <div
-              className="flex items-end gap-2 px-2 py-1.5 rounded-[22px] transition-colors"
+              className="flex items-end gap-1.5 px-2 py-1.5 rounded-[22px] transition-colors"
               style={{
                 backgroundColor: "var(--surface-subtle)",
                 border: "1px solid var(--border)",
@@ -844,6 +1411,17 @@ export default function ChatThread({
                 <Smile className="w-[18px] h-[18px]" strokeWidth={1.8} />
               </button>
 
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={sending}
+                aria-label={`Attach any file up to ${MAX_ATTACHMENT_LABEL}`}
+                title={`Attach any file (max ${MAX_ATTACHMENT_LABEL})`}
+                className="relay-icon-btn w-9 h-9 rounded-full flex items-center justify-center shrink-0"
+              >
+                <Paperclip className="w-[18px] h-[18px]" strokeWidth={1.8} />
+              </button>
+
               <textarea
                 ref={textareaRef}
                 rows={1}
@@ -851,22 +1429,36 @@ export default function ChatThread({
                 value={draft}
                 onChange={(e) => handleDraftChange(e.target.value)}
                 onKeyDown={handleComposerKeyDown}
-                placeholder={`Message ${display.title}…`}
+                onPaste={handlePaste}
+                placeholder={
+                  pendingFile
+                    ? "Add a caption (optional)…"
+                    : `Message ${display.title}…`
+                }
                 aria-label="Message input"
                 className="flex-1 bg-transparent resize-none border-0 focus:outline-none py-2 text-[14px] leading-[1.4] max-h-28"
                 style={{ color: "var(--text)" }}
               />
 
-              {draft.trim().length > 0 ? (
+              {canSend ? (
                 <button
                   type="button"
-                  onClick={submitTextMessage}
+                  onClick={submitMessage}
                   disabled={sending}
                   aria-label="Send message"
-                  className="relay-btn-primary h-9 px-4 text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                  className="relay-btn-primary h-9 px-4 text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
                 >
-                  <span>Send</span>
-                  <ArrowUp className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  {sending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{pendingFile ? "Uploading" : "Sending"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Send</span>
+                      <ArrowUp className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    </>
+                  )}
                 </button>
               ) : (
                 <button
@@ -884,6 +1476,52 @@ export default function ChatThread({
           </div>
         </div>
       </footer>
+
+      {/* Clean image lightbox viewer */}
+      {lightboxAttachment && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxAttachment.name}
+          onClick={() => setLightboxAttachment(null)}
+          className="fixed inset-0 z-50 bg-black/80 flex flex-col items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="max-w-[92vw] max-h-[86vh] flex flex-col items-center gap-3"
+          >
+            <img
+              src={lightboxAttachment.url}
+              alt={lightboxAttachment.name}
+              referrerPolicy="no-referrer"
+              className="max-w-full max-h-[76vh] rounded-[14px] object-contain"
+            />
+            <div className="flex items-center gap-4 text-[12.5px] text-white/85 font-mono tabular-nums">
+              <span className="truncate max-w-[260px]">{lightboxAttachment.name}</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatBytes(lightboxAttachment.size)}</span>
+              <a
+                href={lightboxAttachment.url}
+                download={lightboxAttachment.name}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-white hover:underline"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Download</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setLightboxAttachment(null)}
+                aria-label="Close preview"
+                className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+              >
+                <X className="w-4 h-4 text-white" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   )
 }

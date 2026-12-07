@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Loader2 } from "lucide-react"
+import { ArrowLeft } from "lucide-react"
 import AuthScreen from "./components/AuthScreen.jsx"
 import InboxSidebar from "./components/InboxSidebar.jsx"
 import ChatThread from "./components/ChatThread.jsx"
@@ -8,8 +8,11 @@ import ComposeModal from "./components/ComposeModal.jsx"
 import ProfileModal from "./components/ProfileModal.jsx"
 import NoteModal from "./components/NoteModal.jsx"
 import UsernameClaimModal from "./components/UsernameClaimModal.jsx"
-import SchemaSetupScreen from "./components/SchemaSetupScreen.jsx"
+import ShoppingChecklistView from "./components/ShoppingChecklistView.jsx"
+import ThinkingOrbsLoader from "./components/ThinkingOrbsLoader.jsx"
 import { chatClient } from "./services/chatClient.js"
+import { encodeAttachmentBody } from "./utils/attachments.js"
+import { createChecklist, createDefaultChecklists } from "./utils/checklists.js"
 
 function sortConversations(list) {
   return [...list].sort((a, b) => {
@@ -21,8 +24,8 @@ function sortConversations(list) {
 export default function App() {
   const [booting, setBooting] = useState(true)
   const [currentUser, setCurrentUser] = useState(null)
-  const [needsSchemaSetup, setNeedsSchemaSetup] = useState(false)
   const [needsUsernameSetup, setNeedsUsernameSetup] = useState(false)
+  const [activeView, setActiveView] = useState("chats") // "chats" | "lists"
 
   const [conversations, setConversations] = useState([])
   const [directoryUsers, setDirectoryUsers] = useState([])
@@ -30,6 +33,8 @@ export default function App() {
   const [selectedConversationId, setSelectedConversationId] = useState(null)
   const [messagesByConv, setMessagesByConv] = useState({})
   const [loadingMessages, setLoadingMessages] = useState(false)
+
+  const [checklists, setChecklists] = useState(() => createDefaultChecklists())
 
   const [onlineUserIds, setOnlineUserIds] = useState(() => new Set())
   const [typingByConv, setTypingByConv] = useState({})
@@ -44,6 +49,7 @@ export default function App() {
   const selectedConvIdRef = useRef(null)
   const typingTimersRef = useRef(new Map())
   const supabaseRefreshTimerRef = useRef(null)
+  const shownBucketHintRef = useRef(false)
 
   useEffect(() => {
     selectedConvIdRef.current = selectedConversationId
@@ -55,7 +61,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => setToast(null), 3200)
+    const timer = setTimeout(() => setToast(null), 3400)
     return () => clearTimeout(timer)
   }, [toast])
 
@@ -64,11 +70,9 @@ export default function App() {
     let active = true
     chatClient
       .init()
-      .then(({ profile, needsSchemaSetup: missingSchema, needsUsernameSetup: claimHandle }) => {
+      .then(({ profile, needsUsernameSetup: claimHandle }) => {
         if (!active) return
-        if (missingSchema) {
-          setNeedsSchemaSetup(true)
-        } else if (profile) {
+        if (profile) {
           setCurrentUser(profile)
           if (claimHandle) setNeedsUsernameSetup(true)
         }
@@ -119,21 +123,31 @@ export default function App() {
     [showToast]
   )
 
-  // Load initial data + establish Realtime connection when signed in
+  const currentUserId = currentUser?.id || null
+
+  // Load initial data + checklists + establish Realtime connection when signed in
   useEffect(() => {
-    if (!currentUser) {
+    if (!currentUserId) {
       setConversations([])
       setDirectoryUsers([])
       setSelectedConversationId(null)
       setMessagesByConv({})
       setOnlineUserIds(new Set())
       setTypingByConv({})
+      setActiveView("chats")
       chatClient.disconnectRealtime()
       return
     }
 
     refreshConversations()
     refreshDirectory()
+    chatClient.loadChecklists().then((saved) => {
+      if (Array.isArray(saved) && saved.length > 0) {
+        setChecklists(saved)
+      } else {
+        setChecklists(createDefaultChecklists())
+      }
+    })
 
     const handleTypingUpdate = ({ conversationId, userId, username, isTyping }) => {
       const key = `${conversationId}:${userId}`
@@ -178,7 +192,7 @@ export default function App() {
         })
         if (
           selectedConvIdRef.current === message.conversation_id &&
-          message.sender_id !== currentUser.id
+          message.sender_id !== currentUserId
         ) {
           chatClient.markConversationRead(message.conversation_id)
         }
@@ -216,7 +230,7 @@ export default function App() {
             if (c.id !== conversation_id) return c
             return {
               ...c,
-              unread_count: user_id === currentUser.id ? 0 : c.unread_count,
+              unread_count: user_id === currentUserId ? 0 : c.unread_count,
               participants: (c.participants || []).map((p) =>
                 p.user_id === user_id ? { ...p, last_read_at } : p
               ),
@@ -225,7 +239,7 @@ export default function App() {
         )
       },
       onProfileUpdated: (updatedProfile) => {
-        if (updatedProfile.id === currentUser.id) {
+        if (updatedProfile.id === currentUserId) {
           setCurrentUser(updatedProfile)
         }
         setDirectoryUsers((prev) =>
@@ -241,7 +255,7 @@ export default function App() {
         )
       },
       onDirectoryUpdated: (joinedProfile) => {
-        if (joinedProfile.id === currentUser.id) return
+        if (joinedProfile.id === currentUserId) return
         setDirectoryUsers((prev) =>
           prev.some((u) => u.id === joinedProfile.id) ? prev : [...prev, joinedProfile]
         )
@@ -273,15 +287,17 @@ export default function App() {
         clearTimeout(supabaseRefreshTimerRef.current)
       }
     }
-  }, [currentUser, refreshConversations, refreshDirectory, loadMessagesForConversation])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUserId, refreshConversations, refreshDirectory, loadMessagesForConversation])
 
   function handleSelectConversation(convId) {
+    setActiveView("chats")
     setSelectedConversationId(convId)
     setHighlightedMessageId(null)
     loadMessagesForConversation(convId)
   }
 
-  async function handleStartDmWithUser(user) {
+  async function handleStartDmWithUser(user, starterMessage = null) {
     try {
       const conv = await chatClient.getOrCreateDm(user.id)
       if (!conv) return
@@ -292,6 +308,9 @@ export default function App() {
         )
       })
       handleSelectConversation(conv.id)
+      if (starterMessage) {
+        await handleSendMessage(conv.id, { body: starterMessage, message_type: "text" })
+      }
     } catch (err) {
       showToast(err?.message || "Could not start conversation.")
     }
@@ -320,6 +339,57 @@ export default function App() {
     } catch (err) {
       showToast(err?.message || "Failed to send message.")
     }
+  }
+
+  async function handleSendAttachment(convId, { file, caption = "", reply_to_id = null }) {
+    try {
+      const uploaded = await chatClient.uploadAttachment(convId, file)
+      const body = encodeAttachmentBody({
+        name: uploaded.name,
+        size: uploaded.size,
+        url: uploaded.url,
+        caption,
+      })
+      await handleSendMessage(convId, {
+        body,
+        message_type: "text",
+        reply_to_id,
+      })
+      if (
+        uploaded.storage === "server" &&
+        chatClient.getMode() === "supabase" &&
+        !shownBucketHintRef.current
+      ) {
+        shownBucketHintRef.current = true
+        showToast("Tip: create a 'chat-attachments' bucket in Supabase Storage for permanent cloud files")
+      }
+      return true
+    } catch (err) {
+      showToast(err?.message || "Failed to upload file.")
+      return false
+    }
+  }
+
+  function handleChangeChecklists(nextLists) {
+    setChecklists(nextLists)
+    chatClient.saveChecklists(nextLists)
+  }
+
+  async function handleShareChecklistToUser(person, formattedChecklist) {
+    await handleStartDmWithUser(person, formattedChecklist)
+    showToast(`Sent checklist to @${person.username}`)
+  }
+
+  function handleImportChecklistFromChat(parsedChecklist) {
+    if (!parsedChecklist) return
+    const imported = createChecklist({
+      title: parsedChecklist.title,
+      items: parsedChecklist.items,
+    })
+    const next = [imported, ...checklists]
+    handleChangeChecklists(next)
+    setActiveView("lists")
+    showToast(`Saved "${imported.title}" to Buy Lists`)
   }
 
   async function handleUnsendMessage(messageId) {
@@ -405,20 +475,9 @@ export default function App() {
     await chatClient.signOut()
     setShowProfile(false)
     setShowDetails(false)
-    setNeedsSchemaSetup(false)
     setNeedsUsernameSetup(false)
+    setActiveView("chats")
     setCurrentUser(null)
-  }
-
-  async function handleVerifySchema() {
-    const res = await chatClient.verifySupabaseSchema()
-    if (res.ready && res.profile) {
-      setNeedsSchemaSetup(false)
-      setCurrentUser(res.profile)
-      if (res.needsUsernameSetup) setNeedsUsernameSetup(true)
-      return true
-    }
-    return false
   }
 
   const selectedConversation = useMemo(
@@ -435,44 +494,32 @@ export default function App() {
     : []
 
   if (booting) {
-    return (
-      <div
-        className="h-full w-full flex items-center justify-center"
-        style={{ backgroundColor: "var(--bg)", color: "var(--text-tertiary)" }}
-      >
-        <Loader2 className="w-5 h-5 animate-spin" />
-      </div>
-    )
-  }
-
-  if (needsSchemaSetup) {
-    return (
-      <SchemaSetupScreen onVerify={handleVerifySchema} onSignOut={handleSignOut} />
-    )
+    return <ThinkingOrbsLoader fullscreen label="Connecting to Relay…" />
   }
 
   if (!currentUser) {
     return (
       <AuthScreen
         onAuthenticated={(profile, opts = {}) => {
-          setNeedsSchemaSetup(false)
           setCurrentUser(profile)
           if (opts.needsUsernameSetup) setNeedsUsernameSetup(true)
         }}
-        onNeedsSchemaSetup={() => setNeedsSchemaSetup(true)}
       />
     )
   }
+
+  const mobileShowingPane =
+    activeView === "lists" || Boolean(selectedConversationId)
 
   return (
     <div
       className="h-full w-full flex overflow-hidden relative"
       style={{ backgroundColor: "var(--bg)", color: "var(--text)" }}
     >
-      {/* Left Inbox Sidebar — hidden on mobile when a thread is active */}
+      {/* Left Inbox Sidebar — hidden on mobile when viewing a thread or Buy Lists */}
       <div
         className={`h-full w-full md:w-auto shrink-0 ${
-          selectedConversationId ? "hidden md:flex" : "flex"
+          mobileShowingPane ? "hidden md:flex" : "flex"
         }`}
       >
         <InboxSidebar
@@ -480,9 +527,14 @@ export default function App() {
           conversations={conversations}
           directoryUsers={directoryUsers}
           directoryVersion={directoryVersion}
-          selectedConversationId={selectedConversationId}
+          selectedConversationId={activeView === "chats" ? selectedConversationId : null}
           onlineUserIds={onlineUserIds}
           typingByConversation={typingByConv}
+          activeView={activeView}
+          checklistCount={checklists.length}
+          onToggleListsView={() =>
+            setActiveView((v) => (v === "lists" ? "chats" : "lists"))
+          }
           onSelectConversation={handleSelectConversation}
           onStartDmWithUser={handleStartDmWithUser}
           onOpenCompose={() => setShowCompose(true)}
@@ -492,55 +544,89 @@ export default function App() {
         />
       </div>
 
-      {/* Center Active Thread — hidden on mobile when no thread selected */}
-      <div
-        className={`flex-1 h-full min-w-0 ${
-          selectedConversationId ? "flex" : "hidden md:flex"
-        }`}
-      >
-        <ChatThread
-          currentUser={currentUser}
-          conversation={selectedConversation}
-          messages={activeMessages}
-          loadingMessages={loadingMessages}
-          onlineUserIds={onlineUserIds}
-          typingUsers={activeTypingUsers}
-          highlightedMessageId={highlightedMessageId}
-          showDetails={showDetails}
-          onBackMobile={() => {
-            setSelectedConversationId(null)
-            setShowDetails(false)
-          }}
-          onToggleDetails={() => setShowDetails((v) => !v)}
-          onSendMessage={handleSendMessage}
-          onUnsendMessage={handleUnsendMessage}
-          onToggleReaction={handleToggleReaction}
-          onTypingChange={(convId, isTyping) => chatClient.sendTyping(convId, isTyping)}
-          onOpenCompose={() => setShowCompose(true)}
-        />
-      </div>
-
-      {/* Right Thread Details Drawer */}
-      {showDetails && selectedConversation && (
-        <div className="fixed inset-0 z-30 md:static md:inset-auto flex justify-end bg-black/35 md:bg-transparent">
-          <ThreadDetailsDrawer
-            currentUser={currentUser}
-            conversation={selectedConversation}
-            messages={activeMessages}
+      {/* Main Content Area: Either Active Chat Thread OR Interactive Shopping Checklists */}
+      {activeView === "lists" ? (
+        <div className="flex-1 h-full min-w-0 flex flex-col">
+          {/* Mobile back bar */}
+          <div
+            className="md:hidden h-12 px-3 flex items-center gap-2 shrink-0"
+            style={{
+              backgroundColor: "var(--surface)",
+              borderBottom: "1px solid var(--border-subtle)",
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveView("chats")}
+              className="relay-icon-btn h-8 px-2 inline-flex items-center gap-1.5 text-[13px] font-medium"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to chats</span>
+            </button>
+          </div>
+          <ShoppingChecklistView
+            checklists={checklists}
+            directoryUsers={directoryUsers}
             onlineUserIds={onlineUserIds}
-            onClose={() => setShowDetails(false)}
-            onUpdateConversation={handleUpdateConversation}
-            onLeaveConversation={handleLeaveConversation}
-            onStartDmWithUser={(u) => {
-              setShowDetails(false)
-              handleStartDmWithUser(u)
-            }}
-            onJumpToMessage={(msgId) => {
-              setHighlightedMessageId(msgId)
-              setTimeout(() => setHighlightedMessageId(null), 1500)
-            }}
+            onChangeChecklists={handleChangeChecklists}
+            onShareChecklistToUser={handleShareChecklistToUser}
+            onNotify={showToast}
           />
         </div>
+      ) : (
+        <>
+          <div
+            className={`flex-1 h-full min-w-0 ${
+              selectedConversationId ? "flex" : "hidden md:flex"
+            }`}
+          >
+            <ChatThread
+              currentUser={currentUser}
+              conversation={selectedConversation}
+              messages={activeMessages}
+              loadingMessages={loadingMessages}
+              onlineUserIds={onlineUserIds}
+              typingUsers={activeTypingUsers}
+              highlightedMessageId={highlightedMessageId}
+              showDetails={showDetails}
+              onBackMobile={() => {
+                setSelectedConversationId(null)
+                setShowDetails(false)
+              }}
+              onToggleDetails={() => setShowDetails((v) => !v)}
+              onSendMessage={handleSendMessage}
+              onSendAttachment={handleSendAttachment}
+              onSaveSharedChecklist={handleImportChecklistFromChat}
+              onUnsendMessage={handleUnsendMessage}
+              onToggleReaction={handleToggleReaction}
+              onTypingChange={(convId, isTyping) => chatClient.sendTyping(convId, isTyping)}
+              onOpenCompose={() => setShowCompose(true)}
+            />
+          </div>
+
+          {/* Right Thread Details Drawer */}
+          {showDetails && selectedConversation && (
+            <div className="fixed inset-0 z-30 md:static md:inset-auto flex justify-end bg-black/35 md:bg-transparent">
+              <ThreadDetailsDrawer
+                currentUser={currentUser}
+                conversation={selectedConversation}
+                messages={activeMessages}
+                onlineUserIds={onlineUserIds}
+                onClose={() => setShowDetails(false)}
+                onUpdateConversation={handleUpdateConversation}
+                onLeaveConversation={handleLeaveConversation}
+                onStartDmWithUser={(u) => {
+                  setShowDetails(false)
+                  handleStartDmWithUser(u)
+                }}
+                onJumpToMessage={(msgId) => {
+                  setHighlightedMessageId(msgId)
+                  setTimeout(() => setHighlightedMessageId(null), 1500)
+                }}
+              />
+            </div>
+          )}
+        </>
       )}
 
       {/* Modals */}
@@ -585,7 +671,7 @@ export default function App() {
       {toast && (
         <div
           role="status"
-          className="animate-origin-in fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-[13px] font-medium"
+          className="animate-origin-in fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-[13px] font-medium text-center max-w-[90vw]"
           style={{
             backgroundColor: "var(--brand)",
             color: "var(--brand-fg)",

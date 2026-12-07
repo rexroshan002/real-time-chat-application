@@ -1,7 +1,9 @@
 import { io } from "socket.io-client"
 import { getSupabaseClient } from "../lib/supabase.js"
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_LABEL } from "../utils/attachments.js"
 
 const USERNAME_REGEX = /^[a-z0-9._]{3,24}$/
+const SUPABASE_ATTACHMENTS_BUCKET = "chat-attachments"
 
 function normalizeUsername(raw) {
   return String(raw || "")
@@ -102,7 +104,25 @@ async function ensureSupabaseProfile(supabase, authUser, overrides = {}) {
 
   if (fetchErr) {
     if (isMissingTableError(fetchErr)) {
-      return { profile: null, needsSchemaSetup: true, isNewOAuthUser: false }
+      const fallback = {
+        id: authUser.id,
+        username: normalizeUsername(overrides.username) || deriveUsernameFromAuthUser(authUser),
+        full_name:
+          overrides.full_name ||
+          authUser.user_metadata?.full_name ||
+          authUser.user_metadata?.name ||
+          "Member",
+        bio: overrides.bio || "",
+        avatar_url: sanitizeAvatarUrl(
+          authUser.user_metadata?.avatar_url || authUser.user_metadata?.picture || ""
+        ),
+        avatar_tone: overrides.avatar_tone || "ink",
+        status_note: "",
+        status_note_updated_at: null,
+        last_seen_at: new Date().toISOString(),
+        created_at: authUser.created_at || new Date().toISOString(),
+      }
+      return { profile: fallback, isNewOAuthUser: false }
     }
     throw new Error(fetchErr.message)
   }
@@ -119,7 +139,6 @@ async function ensureSupabaseProfile(supabase, authUser, overrides = {}) {
     }
     return {
       profile: existing,
-      needsSchemaSetup: false,
       isNewOAuthUser: provider === "google" && isRecentlyCreated && !alreadyClaimed,
     }
   }
@@ -165,7 +184,6 @@ async function ensureSupabaseProfile(supabase, authUser, overrides = {}) {
     .select("*")
     .single()
 
-  // Handle rare username collision for OAuth sign-ups by adding a short suffix
   if (insertRes.error && insertRes.error.code === "23505") {
     const suffix = authUser.id.replace(/-/g, "").slice(0, 5)
     usernameToUse = `${usernameToUse.slice(0, 18)}_${suffix}`
@@ -187,16 +205,12 @@ async function ensureSupabaseProfile(supabase, authUser, overrides = {}) {
   }
 
   if (insertRes.error) {
-    if (isMissingTableError(insertRes.error)) {
-      return { profile: null, needsSchemaSetup: true, isNewOAuthUser: false }
-    }
     throw new Error(insertRes.error.message)
   }
 
   const provider = authUser.app_metadata?.provider
   return {
     profile: insertRes.data,
-    needsSchemaSetup: false,
     isNewOAuthUser: provider === "google",
   }
 }
@@ -365,7 +379,7 @@ export const chatClient = {
     const supabase = await getSupabaseClient()
     if (!supabase) {
       activeMode = "realtime"
-      return { mode: "realtime", profile: activeProfile, needsSchemaSetup: false }
+      return { mode: "realtime", profile: activeProfile }
     }
 
     activeMode = "supabase"
@@ -404,30 +418,13 @@ export const chatClient = {
 
     if (!session?.user) {
       activeProfile = null
-      return { mode: "supabase", profile: null, needsSchemaSetup: false }
+      return { mode: "supabase", profile: null }
     }
 
     const ensured = await ensureSupabaseProfile(supabase, session.user)
     activeProfile = ensured.profile
     return {
       mode: "supabase",
-      profile: ensured.profile,
-      needsSchemaSetup: ensured.needsSchemaSetup,
-      needsUsernameSetup: ensured.isNewOAuthUser,
-    }
-  },
-
-  async verifySupabaseSchema() {
-    const supabase = await getSupabaseClient()
-    if (!supabase) return { ready: true, profile: activeProfile }
-    const {
-      data: { session },
-    } = await supabase.auth.getSession()
-    if (!session?.user) return { ready: true, profile: null }
-    const ensured = await ensureSupabaseProfile(supabase, session.user)
-    activeProfile = ensured.profile
-    return {
-      ready: !ensured.needsSchemaSetup,
       profile: ensured.profile,
       needsUsernameSetup: ensured.isNewOAuthUser,
     }
@@ -522,7 +519,6 @@ export const chatClient = {
       if (!data.session) {
         return {
           needsEmailConfirmation: true,
-          needsSchemaSetup: false,
           profile: null,
         }
       }
@@ -537,7 +533,6 @@ export const chatClient = {
       activeProfile = ensured.profile
       return {
         needsEmailConfirmation: false,
-        needsSchemaSetup: ensured.needsSchemaSetup,
         profile: ensured.profile,
       }
     }
@@ -555,7 +550,7 @@ export const chatClient = {
     })
     memoryToken = res.token
     activeProfile = res.profile
-    return { needsEmailConfirmation: false, needsSchemaSetup: false, profile: res.profile }
+    return { needsEmailConfirmation: false, profile: res.profile }
   },
 
   async signIn({ identifier, password }) {
@@ -572,7 +567,7 @@ export const chatClient = {
         if (rpcErr) {
           if (isMissingFunctionError(rpcErr)) {
             throw new Error(
-              "Sign in with your email address (or run supabase/schema.sql to enable @username login)."
+              "Sign in with your email address to continue."
             )
           }
           throw new Error(rpcErr.message)
@@ -593,7 +588,6 @@ export const chatClient = {
       activeProfile = ensured.profile
       return {
         profile: ensured.profile,
-        needsSchemaSetup: ensured.needsSchemaSetup,
       }
     }
 
@@ -603,7 +597,7 @@ export const chatClient = {
     })
     memoryToken = res.token
     activeProfile = res.profile
-    return { profile: res.profile, needsSchemaSetup: false }
+    return { profile: res.profile }
   },
 
   async signInWithGoogle() {
@@ -797,7 +791,6 @@ export const chatClient = {
     activeProfile = ensured.profile
     return {
       profile: ensured.profile,
-      needsSchemaSetup: ensured.needsSchemaSetup,
       needsUsernameSetup: ensured.isNewOAuthUser,
     }
   },
@@ -1068,6 +1061,186 @@ export const chatClient = {
     return res.messages || []
   },
 
+  async uploadAttachment(conversationId, file) {
+    if (!file) {
+      throw new Error("Select a file to upload.")
+    }
+    if (file.size <= 0) {
+      throw new Error("Cannot upload an empty file.")
+    }
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      throw new Error(`File exceeds the ${MAX_ATTACHMENT_LABEL} limit.`)
+    }
+
+    const mime = file.type || "application/octet-stream"
+    const cleanFileName = String(file.name || "attachment")
+      .replace(/[/\\?%*:|"<>]/g, "_")
+      .trim()
+      .slice(0, 120) || "attachment"
+
+    const supabase = await getSupabaseClient()
+    if (supabase && activeProfile) {
+      const storageSafeName = cleanFileName.replace(/[^a-zA-Z0-9._-]/g, "_")
+      const uniquePrefix =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+      const storagePath = `${conversationId}/${activeProfile.id}/${uniquePrefix}_${storageSafeName}`
+
+      const { error: uploadErr } = await supabase.storage
+        .from(SUPABASE_ATTACHMENTS_BUCKET)
+        .upload(storagePath, file, {
+          upsert: false,
+          contentType: mime,
+        })
+
+      if (!uploadErr) {
+        // Prefer a 30-day signed URL (works on both private & public buckets), fallback to public URL
+        const { data: signedData } = await supabase.storage
+          .from(SUPABASE_ATTACHMENTS_BUCKET)
+          .createSignedUrl(storagePath, 60 * 60 * 24 * 30)
+
+        let url = signedData?.signedUrl || ""
+        if (!url) {
+          const { data: pubData } = supabase.storage
+            .from(SUPABASE_ATTACHMENTS_BUCKET)
+            .getPublicUrl(storagePath)
+          url = pubData?.publicUrl || ""
+        }
+
+        if (url) {
+          return {
+            url,
+            name: cleanFileName,
+            mime,
+            size: file.size,
+            storage: "supabase",
+          }
+        }
+      }
+
+      // Seamless fallback to authenticated Express upload route if Supabase bucket isn't created yet
+      const {
+        data: { session },
+      } = await supabase.auth.getSession()
+      const bearer = session?.access_token
+      if (bearer) {
+        const res = await fetch("/api/uploads", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${bearer}`,
+            "Content-Type": "application/octet-stream",
+            "X-File-Name": encodeURIComponent(cleanFileName),
+            "X-File-Type": mime,
+          },
+          body: file,
+        })
+        const data = await res.json().catch(() => ({}))
+        if (res.ok && data?.url) {
+          const fullUrl = data.url.startsWith("/")
+            ? `${window.location.origin}${data.url}`
+            : data.url
+          return {
+            url: fullUrl,
+            name: data.name || cleanFileName,
+            mime: data.mime || mime,
+            size: data.size || file.size,
+            storage: "server",
+          }
+        }
+        if (res.status === 413) {
+          throw new Error(data.error || `File exceeds the ${MAX_ATTACHMENT_LABEL} limit.`)
+        }
+      }
+
+      throw new Error(
+        uploadErr?.message?.toLowerCase().includes("bucket")
+          ? `Create a "${SUPABASE_ATTACHMENTS_BUCKET}" bucket in Supabase Storage to share files.`
+          : uploadErr?.message || "Could not upload file. Please try again."
+      )
+    }
+
+    // Local Realtime mode upload
+    const headers = {
+      "Content-Type": "application/octet-stream",
+      "X-File-Name": encodeURIComponent(cleanFileName),
+      "X-File-Type": mime,
+    }
+    if (memoryToken) {
+      headers.Authorization = `Bearer ${memoryToken}`
+    }
+    const res = await fetch("/api/uploads", {
+      method: "POST",
+      headers,
+      body: file,
+    })
+    const data = await res.json().catch(() => ({}))
+    if (!res.ok || !data?.url) {
+      throw new Error(data.error || "Could not upload file. Please try again.")
+    }
+    return {
+      url: data.url,
+      name: data.name || cleanFileName,
+      mime: data.mime || mime,
+      size: data.size || file.size,
+      storage: "server",
+    }
+  },
+
+  async loadChecklists() {
+    if (!activeProfile) return null
+    let localLists = null
+    try {
+      const raw = window.localStorage.getItem(`relay_checklists_${activeProfile.id}`)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        if (Array.isArray(parsed)) localLists = parsed
+      }
+    } catch {
+      localLists = null
+    }
+
+    const supabase = await getSupabaseClient()
+    if (supabase) {
+      try {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser()
+        const remote = user?.user_metadata?.relay_checklists
+        if (Array.isArray(remote) && remote.length > 0) {
+          return remote
+        }
+      } catch {
+        // Fallback to local cache
+      }
+    }
+    return localLists
+  },
+
+  async saveChecklists(lists) {
+    if (!activeProfile || !Array.isArray(lists)) return
+    const trimmed = lists.slice(0, 20)
+    try {
+      window.localStorage.setItem(
+        `relay_checklists_${activeProfile.id}`,
+        JSON.stringify(trimmed)
+      )
+    } catch {
+      // Ignore localStorage quota
+    }
+
+    const supabase = await getSupabaseClient()
+    if (supabase) {
+      await supabase.auth
+        .updateUser({
+          data: {
+            relay_checklists: trimmed,
+          },
+        })
+        .catch(() => {})
+    }
+  },
+
   async sendMessage(conversationId, { body = "", message_type = "text", reply_to_id = null }) {
     const supabase = await getSupabaseClient()
     if (supabase && activeProfile) {
@@ -1164,7 +1337,9 @@ export const chatClient = {
           if (Array.isArray(presences) && presences.length > 0) {
             onlineIds.add(key)
             for (const entry of presences) {
-              if (entry?.user_id) onlineIds.add(entry.user_id)
+              if (entry?.user_id) {
+                onlineIds.add(entry.user_id)
+              }
             }
           }
         }

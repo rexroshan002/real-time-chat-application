@@ -1,4 +1,5 @@
 import http from "http"
+import fs from "fs"
 import path from "path"
 import crypto from "crypto"
 import { fileURLToPath } from "url"
@@ -13,6 +14,59 @@ dotenv.config()
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const frontendDistPath = path.resolve(__dirname, "../Frontend/dist")
+const uploadDir = path.resolve(__dirname, ".uploads")
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024 // 5 MB max per file
+const MAX_TOTAL_UPLOAD_BYTES = 100 * 1024 * 1024 // 100 MB bounded disk cache
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const SAFE_INLINE_MEDIA_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "video/mp4",
+  "video/webm",
+  "video/ogg",
+  "audio/mpeg",
+  "audio/mp3",
+  "audio/wav",
+  "audio/ogg",
+  "audio/webm",
+  "audio/mp4",
+  "audio/aac",
+])
+
+fs.mkdirSync(uploadDir, { recursive: true })
+const uploadedFiles = new Map() // id -> { id, name, mime, size, createdAt }
+let totalUploadBytes = 0
+
+function sanitizeDownloadFilename(raw) {
+  const decoded = String(raw || "attachment")
+    .replace(/[/\\?%*:|"<>]/g, "_")
+    .replace(/[\r\n\t\x00-\x1f]/g, "")
+    .trim()
+    .slice(0, 120)
+  return decoded || "attachment"
+}
+
+function evictOldUploadsIfNeeded(incomingSize) {
+  while (
+    (uploadedFiles.size >= 60 || totalUploadBytes + incomingSize > MAX_TOTAL_UPLOAD_BYTES) &&
+    uploadedFiles.size > 0
+  ) {
+    const oldestKey = uploadedFiles.keys().next().value
+    const oldest = uploadedFiles.get(oldestKey)
+    uploadedFiles.delete(oldestKey)
+    if (oldest) {
+      totalUploadBytes = Math.max(0, totalUploadBytes - oldest.size)
+      const targetPath = path.resolve(uploadDir, oldest.id)
+      if (targetPath.startsWith(uploadDir + path.sep)) {
+        fs.unlink(targetPath, () => {})
+      }
+    }
+  }
+}
 
 const PORT = Number(process.env.PORT) || 3000
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex")
@@ -201,15 +255,153 @@ app.get("/api/config", (_req, res) => {
   })
 })
 
-app.get("/api/schema-sql", async (_req, res) => {
-  try {
-    const { readFile } = await import("fs/promises")
-    const sqlPath = path.resolve(__dirname, "../supabase/schema.sql")
-    const sql = await readFile(sqlPath, "utf-8")
-    res.type("text/plain; charset=utf-8").send(sql)
-  } catch {
-    res.status(404).type("text/plain").send("-- Schema file not found")
+async function requireUploadAuth(req, res, next) {
+  const header = req.headers.authorization || ""
+  if (!header.startsWith("Bearer ")) {
+    return res.status(401).json({ error: "Sign in to upload files." })
   }
+  const token = header.slice(7).trim()
+  if (!token) {
+    return res.status(401).json({ error: "Sign in to upload files." })
+  }
+
+  // 1. Check local session token first
+  try {
+    const payload = jwt.verify(token, JWT_SECRET)
+    const user = store.users.get(payload.sub)
+    if (user) {
+      req.uploadUserId = user.id
+      return next()
+    }
+  } catch {
+    // Not a local JWT; verify against Supabase Auth if configured
+  }
+
+  // 2. Verify Supabase user access token server-side
+  if (SUPABASE_URL && SUPABASE_ANON_KEY) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    try {
+      const verifyUrl = `${SUPABASE_URL.replace(/\/+$/, "")}/auth/v1/user`
+      const upstream = await fetch(verifyUrl, {
+        signal: controller.signal,
+        headers: {
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: `Bearer ${token}`,
+        },
+      })
+      if (upstream.ok) {
+        const userJson = await upstream.json().catch(() => null)
+        if (userJson?.id) {
+          req.uploadUserId = userJson.id
+          return next()
+        }
+      }
+    } catch {
+      // Upstream verification failed
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return res.status(401).json({ error: "Invalid or expired session token." })
+}
+
+// Authenticated any-format file upload (5 MB max) used as seamless fallback when Supabase Storage bucket isn't provisioned yet
+app.post(
+  "/api/uploads",
+  requireUploadAuth,
+  express.raw({ type: "*/*", limit: MAX_UPLOAD_BYTES }),
+  (req, res) => {
+    const buf = req.body
+    if (!Buffer.isBuffer(buf) || buf.length === 0) {
+      return res.status(400).json({ error: "Select a non-empty file to upload." })
+    }
+    if (buf.length > MAX_UPLOAD_BYTES) {
+      return res.status(413).json({ error: "File exceeds the 5 MB upload limit." })
+    }
+
+    let rawName = String(req.headers["x-file-name"] || "attachment")
+    try {
+      rawName = decodeURIComponent(rawName)
+    } catch {
+      // Keep raw string if malformed URI component
+    }
+    const name = sanitizeDownloadFilename(rawName)
+    const rawMime = String(req.headers["x-file-type"] || "application/octet-stream")
+      .split(";")[0]
+      .trim()
+      .toLowerCase()
+      .slice(0, 120)
+    const mime = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/.test(rawMime)
+      ? rawMime
+      : "application/octet-stream"
+
+    const id = crypto.randomUUID()
+    const targetPath = path.resolve(uploadDir, id)
+    if (!targetPath.startsWith(uploadDir + path.sep)) {
+      return res.status(400).json({ error: "Invalid upload path." })
+    }
+
+    evictOldUploadsIfNeeded(buf.length)
+    try {
+      fs.writeFileSync(targetPath, buf)
+    } catch {
+      return res.status(500).json({ error: "Could not store uploaded file." })
+    }
+
+    uploadedFiles.set(id, {
+      id,
+      name,
+      mime,
+      size: buf.length,
+      createdAt: Date.now(),
+    })
+    totalUploadBytes += buf.length
+
+    return res.status(201).json({
+      id,
+      url: `/api/uploads/${id}`,
+      name,
+      mime,
+      size: buf.length,
+      storage: "server",
+    })
+  }
+)
+
+app.get("/api/uploads/:id", (req, res) => {
+  const id = String(req.params.id || "")
+  if (!UUID_REGEX.test(id)) {
+    return res.status(400).json({ error: "Invalid file ID." })
+  }
+  const meta = uploadedFiles.get(id)
+  const targetPath = path.resolve(uploadDir, id)
+  if (!meta || !targetPath.startsWith(uploadDir + path.sep) || !fs.existsSync(targetPath)) {
+    return res.status(404).json({ error: "File not found." })
+  }
+
+  const safeInline = SAFE_INLINE_MEDIA_MIMES.has(meta.mime)
+  const safeName = meta.name.replace(/"/g, "'")
+  res.setHeader("Access-Control-Allow-Origin", "*")
+  res.setHeader("Cross-Origin-Resource-Policy", "cross-origin")
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("Content-Security-Policy", "sandbox")
+  res.setHeader("Cache-Control", "private, max-age=86400")
+  res.setHeader("Content-Type", safeInline ? meta.mime : "application/octet-stream")
+  res.setHeader(
+    "Content-Disposition",
+    `${safeInline ? "inline" : "attachment"}; filename="${safeName}"`
+  )
+  return res.sendFile(targetPath)
+})
+
+// Friendly JSON error when raw payload exceeds 5 MB
+app.use((err, _req, res, next) => {
+  if (err && (err.type === "entity.too.large" || err.status === 413)) {
+    return res.status(413).json({ error: "File exceeds the 5 MB upload limit." })
+  }
+  return next(err)
 })
 
 function requireAuth(req, res, next) {
