@@ -1,10 +1,15 @@
 import mongoose from "mongoose";
-const connectToMongoDB = async ()=>{
+
+mongoose.set("bufferCommands", false);
+
+const connectToMongoDB = async () => {
     try {
-        await mongoose.connect(process.env.MONGO_DB_URI)
-        console.log("Connected to MongoDB")
+        const uri = process.env.MONGO_DB_URI || "mongodb://localhost/mock";
+        await mongoose.connect(uri, { serverSelectionTimeoutMS: 2000 });
+        console.log("Connected to MongoDB");
     } catch (error) {
-        console.log("Error connecting to MongoDB", error.message)
+        console.warn("MongoDB not connected — some features may not work:", error.message);
     }
-}
-export default connectToMongoDB
+};
+
+export default connectToMongoDB;
