@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 280" width="920" height="280" role="img" aria-label="Relay — Real-Time Direct Messaging">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090a0d" />
+      <stop offset="100%" stop-color="#12141a" />
+    </linearGradient>
+    <radialGradient id="orbGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#4f86ff" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#4f86ff" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="blueOrb" cx="32%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#a8c9ff" />
+      <stop offset="100%" stop-color="#0053e3" />
+    </radialGradient>
+    <radialGradient id="monoOrb" cx="32%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#a1a1aa" />
+    </radialGradient>
+    <style>
+      .title { font: 700 40px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #f5f5f5; letter-spacing: -1.1px; }
+      .sub { font: 400 15px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #a1a1aa; }
+      .mono { font: 500 11.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #7aa7ff; }
+      .msg-in { font: 400 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #f5f5f5; }
+      .msg-out { font: 400 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #ffffff; }
+      .meta { font: 500 10.5px ui-monospace, SFMono-Regular, Menlo, monospace; fill: #73737c; }
+    </style>
+  </defs>
+
+  <!-- Outer card -->
+  <rect x="1" y="1" width="918" height="278" rx="22" fill="url(#bgGrad)" stroke="#24262d" stroke-width="1.5" />
+
+  <!-- Subtle architectural grid lines -->
+  <g stroke="#1b1d23" stroke-width="1">
+    <line x1="470" y1="24" x2="470" y2="256" />
+  </g>
+
+  <!-- Left Brand Zone -->
+  <g transform="translate(48, 52)">
+    <!-- Relay Mark -->
+    <rect x="0" y="0" width="38" height="38" rx="10" fill="#f5f5f5" />
+    <path d="M12.5 27V11.5H20.5C23.9 11.5 26.2 13.4 26.2 16.5C26.2 19.3 24.1 21.1 21 21.4L26.5 27H22.2L17.3 21.6H15.8V27H12.5ZM15.8 18.7H20C21.8 18.7 22.9 17.8 22.9 16.5C22.9 15.1 21.8 14.3 20 14.3H15.8V18.7Z" fill="#0d0d0d" />
+    <circle cx="29.5" cy="10.5" r="3.4" fill="#0053e3" />
+
+    <text x="52" y="25" class="mono">RELAY · SUPABASE REALTIME</text>
+    <text x="0" y="96" class="title">Relay</text>
+    <text x="0" y="126" class="sub">Instagram-style direct &amp; group messaging —</text>
+    <text x="0" y="148" class="sub">live presence, 5 MB file sharing, and animated Buy Lists.</text>
+
+    <!-- Thinking Orbs miniature emblem -->
+    <g transform="translate(28, 188)">
+      <circle cx="0" cy="0" r="24" fill="url(#orbGlow)">
+        <animate attributeName="r" values="20;28;20" dur="2.6s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="0" cy="0" r="16" fill="none" stroke="#292a2e" stroke-width="1" />
+      <circle cx="-10" cy="-4" r="5" fill="url(#monoOrb)">
+        <animateTransform attributeName="transform" type="rotate" from="0 0 0" to="360 0 0" dur="3.4s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="11" cy="5" r="4.4" fill="url(#blueOrb)">
+        <animateTransform attributeName="transform" type="rotate" from="360 0 0" to="0 0 0" dur="2.9s" repeatCount="indefinite" />
+      </circle>
+      <text x="34" y="4" class="meta">Zero feed · Zero camera · Pure conversation</text>
+    </g>
+  </g>
+
+  <!-- Right Live Thread Preview -->
+  <g transform="translate(504, 34)">
+    <rect x="0" y="0" width="368" height="212" rx="16" fill="#111214" stroke="#24262d" stroke-width="1" />
+
+    <!-- Thread header -->
+    <circle cx="26" cy="28" r="11" fill="#2563eb" />
+    <text x="20" y="32" font-family="-apple-system,sans-serif" font-size="10" font-weight="700" fill="#fff">RR</text>
+    <circle cx="34" cy="36" r="3.5" fill="#22c55e" stroke="#111214" stroke-width="1.5" />
+    <text x="46" y="26" font-family="-apple-system,sans-serif" font-size="12.5" font-weight="600" fill="#f5f5f5">Rex Roshan</text>
+    <text x="46" y="40" class="meta">@rexroshan002 · Active now</text>
+    <line x1="16" y1="52" x2="352" y2="52" stroke="#1e2026" stroke-width="1" />
+
+    <!-- Incoming message -->
+    <g>
+      <rect x="18" y="64" width="218" height="32" rx="14" fill="#1b1c20" />
+      <text x="30" y="84" class="msg-in">Shared the grocery list &amp; design PDF</text>
+    </g>
+
+    <!-- Outgoing message with animated heart reaction -->
+    <g>
+      <rect x="128" y="106" width="222" height="32" rx="14" fill="#2563eb" />
+      <text x="140" y="126" class="msg-out">Got it — checking items off right now</text>
+      <g transform="translate(136, 132)">
+        <rect x="0" y="0" width="26" height="18" rx="9" fill="#18191c" stroke="#2e313a" stroke-width="1" />
+        <text x="7" y="13" font-size="10.5">❤️</text>
+        <animateTransform attributeName="transform" type="scale" values="1;1.12;1" dur="2.8s" repeatCount="indefinite" additive="sum" />
+      </g>
+    </g>
+
+    <!-- Animated typing bubble -->
+    <g transform="translate(18, 160)">
+      <rect x="0" y="0" width="54" height="28" rx="14" fill="#1b1c20" />
+      <circle cx="16" cy="14" r="3" fill="#a1a1aa">
+        <animate attributeName="opacity" values="0.3;1;0.3" dur="1.1s" begin="0s" repeatCount="indefinite" />
+        <animate attributeName="cy" values="14;11.5;14" dur="1.1s" begin="0s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="27" cy="14" r="3" fill="#a1a1aa">
+        <animate attributeName="opacity" values="0.3;1;0.3" dur="1.1s" begin="0.18s" repeatCount="indefinite" />
+        <animate attributeName="cy" values="14;11.5;14" dur="1.1s" begin="0.18s" repeatCount="indefinite" />
+      </circle>
+      <circle cx="38" cy="14" r="3" fill="#a1a1aa">
+        <animate attributeName="opacity" values="0.3;1;0.3" dur="1.1s" begin="0.36s" repeatCount="indefinite" />
+        <animate attributeName="cy" values="14;11.5;14" dur="1.1s" begin="0.36s" repeatCount="indefinite" />
+      </circle>
+      <text x="64" y="18" class="meta">Seen · typing in real time</text>
+    </g>
+  </g>
+</svg>

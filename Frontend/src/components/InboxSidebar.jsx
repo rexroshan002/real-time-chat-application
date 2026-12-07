@@ -2,6 +2,8 @@ import { useMemo, useState } from "react"
 import {
   BellOff,
   ChevronDown,
+  Heart,
+  HelpCircle,
   ListChecks,
   LogOut,
   Pin,
@@ -44,6 +46,8 @@ export default function InboxSidebar({
   onOpenCompose,
   onOpenProfile,
   onOpenNote,
+  onOpenHelp,
+  onOpenSponsor,
   onSignOut,
 }) {
   const [search, setSearch] = useState("")
@@ -617,14 +621,38 @@ export default function InboxSidebar({
 
       {/* Quiet bottom bar */}
       <div
-        className="h-12 px-4 flex items-center justify-between shrink-0"
+        className="h-12 px-3 flex items-center justify-between gap-2 shrink-0"
         style={{ borderTop: "1px solid var(--border-subtle)" }}
       >
-        <ThemeSwitcher compact />
+        <div className="flex items-center gap-1">
+          <ThemeSwitcher compact />
+          {onOpenHelp && (
+            <button
+              type="button"
+              onClick={onOpenHelp}
+              aria-label="DM Guide & Troubleshooting"
+              title="DM Guide & Troubleshooting"
+              className="relay-icon-btn w-8 h-8 flex items-center justify-center shrink-0"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+          )}
+          {onOpenSponsor && (
+            <button
+              type="button"
+              onClick={onOpenSponsor}
+              aria-label="Support Relay"
+              title="Support Relay"
+              className="relay-icon-btn w-8 h-8 flex items-center justify-center shrink-0 hover:text-rose-500"
+            >
+              <Heart className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
         <button
           type="button"
           onClick={onSignOut}
-          className="relay-icon-btn h-8 px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium"
+          className="relay-icon-btn h-8 px-2.5 inline-flex items-center gap-1.5 text-[12px] font-medium whitespace-nowrap"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>Sign out</span>

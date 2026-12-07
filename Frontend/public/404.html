@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Page not found — Relay</title>
+    <meta
+      name="description"
+      content="The page you requested could not be found on Relay Direct Messaging."
+    />
+    <link rel="icon" type="image/svg+xml" href="./relay-logo.svg" />
+    <style>
+      :root {
+        --bg: #fafafa;
+        --surface: #ffffff;
+        --surface-subtle: #f4f4f5;
+        --text: #0a0a0b;
+        --text-secondary: #52525b;
+        --text-tertiary: #71717a;
+        --border: #e4e4e7;
+        --brand: #0a0a0b;
+        --brand-fg: #ffffff;
+        --accent: #0095f6;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #070707;
+          --surface: #111214;
+          --surface-subtle: #18191d;
+          --text: #f5f5f5;
+          --text-secondary: #a1a1aa;
+          --text-tertiary: #71717a;
+          --border: #27272a;
+          --brand: #f5f5f5;
+          --brand-fg: #070707;
+          --accent: #0095f6;
+        }
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .card {
+        width: 100%;
+        max-width: 460px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 36px 32px;
+        text-align: center;
+      }
+
+      .orbs {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        margin-bottom: 22px;
+        height: 24px;
+      }
+
+      .orb {
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: var(--text);
+        opacity: 0.35;
+        animation: orbPulse 1.5s ease-in-out infinite;
+      }
+
+      .orb:nth-child(2) {
+        background: var(--accent);
+        opacity: 0.9;
+        animation-delay: 0.2s;
+      }
+
+      .orb:nth-child(3) {
+        animation-delay: 0.4s;
+      }
+
+      @keyframes orbPulse {
+        0%,
+        100% {
+          transform: translateY(0) scale(0.92);
+          opacity: 0.38;
+        }
+        50% {
+          transform: translateY(-5px) scale(1.12);
+          opacity: 1;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .orb {
+          animation: none;
+        }
+      }
+
+      .code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--accent);
+        margin-bottom: 10px;
+      }
+
+      h1 {
+        margin: 0 0 10px;
+        font-size: 24px;
+        line-height: 1.2;
+        letter-spacing: -0.025em;
+      }
+
+      p {
+        margin: 0 0 24px;
+        font-size: 14px;
+        line-height: 1.6;
+        color: var(--text-secondary);
+      }
+
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        justify-content: center;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 40px;
+        padding: 0 18px;
+        border-radius: 10px;
+        font-size: 13.5px;
+        font-weight: 500;
+        text-decoration: none;
+        cursor: pointer;
+        border: 1px solid transparent;
+        transition: opacity 0.16s ease, background-color 0.16s ease;
+      }
+
+      .btn-primary {
+        background: var(--brand);
+        color: var(--brand-fg);
+      }
+
+      .btn-primary:hover {
+        opacity: 0.88;
+      }
+
+      .btn-secondary {
+        background: var(--surface-subtle);
+        color: var(--text);
+        border-color: var(--border);
+      }
+
+      .btn-secondary:hover {
+        opacity: 0.85;
+      }
+
+      .footer {
+        margin-top: 26px;
+        padding-top: 18px;
+        border-top: 1px solid var(--border);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        font-size: 12px;
+        color: var(--text-tertiary);
+      }
+
+      .footer a {
+        color: var(--text-secondary);
+        text-decoration: none;
+      }
+
+      .footer a:hover {
+        text-decoration: underline;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card" role="main">
+      <div class="orbs" aria-hidden="true">
+        <span class="orb"></span>
+        <span class="orb"></span>
+        <span class="orb"></span>
+      </div>
+      <div class="code">Error 404</div>
+      <h1>This thread doesn&rsquo;t exist</h1>
+      <p>
+        The link you followed may be mistyped, moved, or expired. Return to your Relay inbox to
+        continue messaging.
+      </p>
+      <div class="actions">
+        <a class="btn btn-primary" id="home-link" href="./">Back to Relay</a>
+        <button class="btn btn-secondary" type="button" onclick="window.history.back()">
+          Go back
+        </button>
+      </div>
+      <div class="footer">
+        <span>Relay Direct Messaging</span>
+        <span aria-hidden="true">&middot;</span>
+        <a id="privacy-link" href="./privacy.html">Privacy Policy</a>
+      </div>
+    </main>
+    <script>
+      (function () {
+        var path = window.location.pathname || "/";
+        var repoBase = "/real-time-chat-application/";
+        if (path.indexOf(repoBase) === 0) {
+          document.getElementById("home-link").setAttribute("href", repoBase);
+          document.getElementById("privacy-link").setAttribute("href", repoBase + "privacy.html");
+        }
+      })();
+    </script>
+  </body>
+</html>

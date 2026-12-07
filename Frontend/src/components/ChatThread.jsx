@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowUp,
+  Check,
+  Copy,
   Download,
   File as FileIcon,
   FileArchive,
@@ -395,6 +398,7 @@ export default function ChatThread({
   onToggleReaction,
   onTypingChange,
   onOpenCompose,
+  onNotify,
 }) {
   const [draft, setDraft] = useState("")
   const [replyTarget, setReplyTarget] = useState(null)
@@ -406,7 +410,10 @@ export default function ChatThread({
   const [fileError, setFileError] = useState("")
   const [isDraggingFile, setIsDraggingFile] = useState(false)
   const [lightboxAttachment, setLightboxAttachment] = useState(null)
+  const [copiedMsgId, setCopiedMsgId] = useState(null)
+  const [showScrollDown, setShowScrollDown] = useState(false)
 
+  const streamRef = useRef(null)
   const scrollEndRef = useRef(null)
   const textareaRef = useRef(null)
   const fileInputRef = useRef(null)
@@ -441,6 +448,7 @@ export default function ChatThread({
     setPendingFile(null)
     setFileError("")
     setLightboxAttachment(null)
+    setShowScrollDown(false)
     if (isTypingSentRef.current) {
       isTypingSentRef.current = false
     }
@@ -565,19 +573,46 @@ export default function ChatThread({
           setShowEmojiTray(false)
         }
       } else if (clean) {
-        setDraft("")
-        setReplyTarget(null)
-        setShowEmojiTray(false)
-        await onSendMessage(conversation.id, {
+        const ok = await onSendMessage(conversation.id, {
           body: clean,
           message_type: "text",
           reply_to_id: replyId,
         })
+        if (ok !== false) {
+          setDraft("")
+          setReplyTarget(null)
+          setShowEmojiTray(false)
+        }
       }
     } finally {
       setSending(false)
       textareaRef.current?.focus()
     }
+  }
+
+  async function handleCopyMessage(msg, attachment) {
+    const textToCopy = attachment
+      ? attachment.caption
+        ? `${attachment.caption}\n${attachment.url}`
+        : attachment.url
+      : msg.body || ""
+    if (!textToCopy) return
+    try {
+      await navigator.clipboard.writeText(textToCopy)
+      setCopiedMsgId(msg.id)
+      onNotify?.("Copied to clipboard")
+      setTimeout(() => {
+        setCopiedMsgId((cur) => (cur === msg.id ? null : cur))
+      }, 1600)
+    } catch {
+      onNotify?.("Could not copy message")
+    }
+  }
+
+  function handleStreamScroll(e) {
+    const el = e.currentTarget
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowScrollDown(distanceFromBottom > 180)
   }
 
   async function submitQuickHeart() {
@@ -798,7 +833,11 @@ export default function ChatThread({
       </header>
 
       {/* Message Stream */}
-      <div className="flex-1 overflow-y-auto px-4 md:px-6 py-5">
+      <div
+        ref={streamRef}
+        onScroll={handleStreamScroll}
+        className="flex-1 overflow-y-auto px-4 md:px-6 py-5"
+      >
         {loadingMessages ? (
           <div className="h-full flex items-center justify-center">
             <ThinkingOrbsLoader compact label="Loading conversation…" />
@@ -942,10 +981,26 @@ export default function ChatThread({
                             textareaRef.current?.focus()
                           }}
                           aria-label="Reply to message"
+                          title="Reply"
                           className="relay-icon-btn w-7 h-7 flex items-center justify-center"
                         >
                           <Reply className="w-3.5 h-3.5" />
                         </button>
+                        {!isHeartOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyMessage(msg, attachment)}
+                            aria-label="Copy message"
+                            title="Copy"
+                            className="relay-icon-btn w-7 h-7 flex items-center justify-center"
+                          >
+                            {copiedMsgId === msg.id ? (
+                              <Check className="w-3.5 h-3.5" style={{ color: "var(--online)" }} />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => onUnsendMessage(msg.id)}
@@ -1167,10 +1222,26 @@ export default function ChatThread({
                             textareaRef.current?.focus()
                           }}
                           aria-label="Reply to message"
+                          title="Reply"
                           className="relay-icon-btn w-7 h-7 flex items-center justify-center"
                         >
                           <Reply className="w-3.5 h-3.5" />
                         </button>
+                        {!isHeartOnly && (
+                          <button
+                            type="button"
+                            onClick={() => handleCopyMessage(msg, attachment)}
+                            aria-label="Copy message"
+                            title="Copy"
+                            className="relay-icon-btn w-7 h-7 flex items-center justify-center"
+                          >
+                            {copiedMsgId === msg.id ? (
+                              <Check className="w-3.5 h-3.5" style={{ color: "var(--online)" }} />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        )}
 
                         {openReactionForId === msg.id && (
                           <div
@@ -1256,6 +1327,27 @@ export default function ChatThread({
           </div>
         )}
       </div>
+
+      {/* Floating Jump-to-Latest button when scrolled up */}
+      {showScrollDown && (
+        <button
+          type="button"
+          onClick={() =>
+            scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
+          }
+          aria-label="Jump to latest messages"
+          className="animate-origin-in absolute bottom-20 right-5 z-20 h-9 px-3 rounded-full inline-flex items-center gap-1.5 text-[12px] font-medium transition-transform hover:scale-105"
+          style={{
+            backgroundColor: "var(--surface)",
+            color: "var(--text)",
+            border: "1px solid var(--border)",
+            boxShadow: "var(--shadow-popover)",
+          }}
+        >
+          <ArrowDown className="w-3.5 h-3.5" />
+          <span>Latest</span>
+        </button>
+      )}
 
       {/* Composer Footer */}
       <footer

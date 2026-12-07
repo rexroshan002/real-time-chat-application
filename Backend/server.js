@@ -1082,6 +1082,14 @@ app.get(["/auth/callback", "/auth/callback/"], (_req, res) => {
 
 app.use(express.static(frontendDistPath))
 
+app.get(["/404", "/404.html"], (_req, res) => {
+  const notFoundPath = path.join(frontendDistPath, "404.html")
+  if (fs.existsSync(notFoundPath)) {
+    return res.status(404).sendFile(notFoundPath)
+  }
+  return res.status(404).send("Page not found")
+})
+
 app.get("*", (req, res, next) => {
   if (req.path.startsWith("/api")) {
     return next()
@@ -1091,6 +1099,18 @@ app.get("*", (req, res, next) => {
 
 app.use("/api", (_req, res) => {
   res.status(404).json({ error: "Endpoint not found" })
+})
+
+app.use((err, req, res, _next) => {
+  console.error("Unhandled server error:", err)
+  if (req.path.startsWith("/api")) {
+    return res.status(500).json({ error: "Unexpected server error. Please try again." })
+  }
+  const notFoundPath = path.join(frontendDistPath, "404.html")
+  if (fs.existsSync(notFoundPath)) {
+    return res.status(500).sendFile(notFoundPath)
+  }
+  return res.status(500).send("Something went wrong.")
 })
 
 httpServer.listen(PORT, "0.0.0.0", () => {

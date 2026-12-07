@@ -39,6 +39,43 @@ function isMissingTableError(error) {
   )
 }
 
+export function friendlyErrorMessage(err, fallback = "Something went wrong. Please try again.") {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return "You appear to be offline. Check your connection and try again."
+  }
+  const raw = typeof err === "string" ? err : String(err?.message || "").trim()
+  if (!raw) return fallback
+  const lower = raw.toLowerCase()
+
+  if (
+    lower.includes("failed to fetch") ||
+    lower.includes("networkerror") ||
+    lower.includes("load failed") ||
+    lower.includes("network request failed")
+  ) {
+    return "Connection lost. Check your internet and try again."
+  }
+  if (lower.includes("invalid login credentials")) {
+    return "Incorrect email/username or password."
+  }
+  if (lower.includes("email not confirmed")) {
+    return "Confirm your email address from the inbox link before signing in."
+  }
+  if (lower.includes("jwt expired") || lower.includes("refresh token not found")) {
+    return "Your session expired. Sign in again to continue."
+  }
+  if (lower.includes("row-level security") || lower.includes("violates row-level security")) {
+    return "Permission denied by Supabase security policy. Check your RLS rules or sign in again."
+  }
+  if (lower.includes("rate limit") || lower.includes("too many requests")) {
+    return "Too many requests right now. Wait a few seconds and try again."
+  }
+  if (lower.includes("payload too large") || lower.includes("entity too large")) {
+    return `File exceeds the ${MAX_ATTACHMENT_LABEL} upload limit.`
+  }
+  return raw
+}
+
 function deriveUsernameFromAuthUser(user) {
   const metaUsername = normalizeUsername(user?.user_metadata?.username || "")
   if (USERNAME_REGEX.test(metaUsername)) return metaUsername

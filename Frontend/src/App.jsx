@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ArrowLeft } from "lucide-react"
+import { ArrowLeft, WifiOff } from "lucide-react"
 import AuthScreen from "./components/AuthScreen.jsx"
 import InboxSidebar from "./components/InboxSidebar.jsx"
 import ChatThread from "./components/ChatThread.jsx"
@@ -10,7 +10,9 @@ import NoteModal from "./components/NoteModal.jsx"
 import UsernameClaimModal from "./components/UsernameClaimModal.jsx"
 import ShoppingChecklistView from "./components/ShoppingChecklistView.jsx"
 import ThinkingOrbsLoader from "./components/ThinkingOrbsLoader.jsx"
-import { chatClient } from "./services/chatClient.js"
+import SponsorModal from "./components/SponsorModal.jsx"
+import HelpGuideModal from "./components/HelpGuideModal.jsx"
+import { chatClient, friendlyErrorMessage } from "./services/chatClient.js"
 import { encodeAttachmentBody } from "./utils/attachments.js"
 import { createChecklist, createDefaultChecklists } from "./utils/checklists.js"
 
@@ -44,6 +46,13 @@ export default function App() {
   const [showCompose, setShowCompose] = useState(false)
   const [showProfile, setShowProfile] = useState(false)
   const [showNote, setShowNote] = useState(false)
+  const [showSponsor, setShowSponsor] = useState(
+    () => typeof window !== "undefined" && window.location.hash === "#sponsor"
+  )
+  const [showHelp, setShowHelp] = useState(false)
+  const [isOnline, setIsOnline] = useState(
+    () => (typeof navigator !== "undefined" ? navigator.onLine : true)
+  )
   const [toast, setToast] = useState(null)
 
   const selectedConvIdRef = useRef(null)
@@ -89,7 +98,7 @@ export default function App() {
       const list = await chatClient.fetchConversations()
       setConversations(sortConversations(list))
     } catch (err) {
-      showToast(err?.message || "Could not refresh conversations.")
+      showToast(friendlyErrorMessage(err, "Could not refresh conversations."))
     }
   }, [showToast])
 
@@ -114,13 +123,48 @@ export default function App() {
           prev.map((c) => (c.id === convId ? { ...c, unread_count: 0 } : c))
         )
       } catch (err) {
-        if (!silent) showToast(err?.message || "Could not load messages.")
+        if (!silent) showToast(friendlyErrorMessage(err, "Could not load messages."))
       } finally {
         if (!silent) setLoadingMessages(false)
       }
     },
     [showToast]
   )
+
+  // Listen for #sponsor deep-link hash (e.g. GitHub Sponsor button)
+  useEffect(() => {
+    function checkHash() {
+      if (window.location.hash === "#sponsor") {
+        setShowSponsor(true)
+      }
+    }
+    window.addEventListener("hashchange", checkHash)
+    return () => window.removeEventListener("hashchange", checkHash)
+  }, [])
+
+  // Monitor network connectivity and auto-sync upon reconnection
+  useEffect(() => {
+    function handleOffline() {
+      setIsOnline(false)
+    }
+    function handleOnline() {
+      setIsOnline(true)
+      if (currentUser?.id) {
+        refreshConversations()
+        refreshDirectory()
+        if (selectedConvIdRef.current) {
+          loadMessagesForConversation(selectedConvIdRef.current, { silent: true })
+        }
+        showToast("Back online — synced latest messages")
+      }
+    }
+    window.addEventListener("offline", handleOffline)
+    window.addEventListener("online", handleOnline)
+    return () => {
+      window.removeEventListener("offline", handleOffline)
+      window.removeEventListener("online", handleOnline)
+    }
+  }, [currentUser?.id, refreshConversations, refreshDirectory, loadMessagesForConversation, showToast])
 
   const currentUserId = currentUser?.id || null
 
@@ -311,7 +355,7 @@ export default function App() {
         await handleSendMessage(conv.id, { body: starterMessage, message_type: "text" })
       }
     } catch (err) {
-      showToast(err?.message || "Could not start conversation.")
+      showToast(friendlyErrorMessage(err, "Could not start conversation."))
     }
   }
 
@@ -335,8 +379,10 @@ export default function App() {
           refreshConversations()
         }
       }
+      return true
     } catch (err) {
-      showToast(err?.message || "Failed to send message.")
+      showToast(friendlyErrorMessage(err, "Failed to send message."))
+      return false
     }
   }
 
@@ -349,14 +395,14 @@ export default function App() {
         url: uploaded.url,
         caption,
       })
-      await handleSendMessage(convId, {
+      const ok = await handleSendMessage(convId, {
         body,
         message_type: "text",
         reply_to_id,
       })
-      return true
+      return ok
     } catch (err) {
-      showToast(err?.message || "Failed to upload file.")
+      showToast(friendlyErrorMessage(err, "Failed to upload file."))
       return false
     }
   }
@@ -400,7 +446,7 @@ export default function App() {
         })
       }
     } catch (err) {
-      showToast(err?.message || "Could not unsend message.")
+      showToast(friendlyErrorMessage(err, "Could not unsend message."))
     }
   }
 
@@ -420,7 +466,7 @@ export default function App() {
         })
       }
     } catch (err) {
-      showToast(err?.message || "Could not update reaction.")
+      showToast(friendlyErrorMessage(err, "Could not update reaction."))
     }
   }
 
@@ -433,7 +479,7 @@ export default function App() {
         )
       }
     } catch (err) {
-      showToast(err?.message || "Could not update conversation.")
+      showToast(friendlyErrorMessage(err, "Could not update conversation."))
     }
   }
 
@@ -446,7 +492,7 @@ export default function App() {
         setShowDetails(false)
       }
     } catch (err) {
-      showToast(err?.message || "Could not leave conversation.")
+      showToast(friendlyErrorMessage(err, "Could not leave conversation."))
     }
   }
 
@@ -488,14 +534,37 @@ export default function App() {
     return <ThinkingOrbsLoader fullscreen label="Connecting to Relay…" />
   }
 
+  function closeSponsorModal() {
+    setShowSponsor(false)
+    if (typeof window !== "undefined" && window.location.hash === "#sponsor") {
+      window.history.replaceState({}, document.title, window.location.pathname + window.location.search)
+    }
+  }
+
   if (!currentUser) {
     return (
-      <AuthScreen
-        onAuthenticated={(profile, opts = {}) => {
-          setCurrentUser(profile)
-          if (opts.needsUsernameSetup) setNeedsUsernameSetup(true)
-        }}
-      />
+      <>
+        <AuthScreen
+          onAuthenticated={(profile, opts = {}) => {
+            setCurrentUser(profile)
+            if (opts.needsUsernameSetup) setNeedsUsernameSetup(true)
+          }}
+        />
+        {showSponsor && <SponsorModal onClose={closeSponsorModal} onNotify={showToast} />}
+        {toast && (
+          <div
+            role="status"
+            className="animate-origin-in fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full text-[13px] font-medium text-center max-w-[90vw]"
+            style={{
+              backgroundColor: "var(--brand)",
+              color: "var(--brand-fg)",
+              boxShadow: "var(--shadow-popover)",
+            }}
+          >
+            {toast}
+          </div>
+        )}
+      </>
     )
   }
 
@@ -504,9 +573,27 @@ export default function App() {
 
   return (
     <div
-      className="h-full w-full flex overflow-hidden relative"
+      className="h-full w-full flex flex-col overflow-hidden relative"
       style={{ backgroundColor: "var(--bg)", color: "var(--text)" }}
     >
+      {/* Live Offline / Reconnecting Banner */}
+      {!isOnline && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="px-4 py-2 text-[12.5px] font-medium flex items-center justify-center gap-2 shrink-0"
+          style={{
+            backgroundColor: "var(--danger-soft)",
+            color: "var(--danger)",
+            borderBottom: "1px solid var(--border-subtle)",
+          }}
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>You&rsquo;re offline. Drafts are preserved and messages will sync once reconnected.</span>
+        </div>
+      )}
+
+      <div className="flex-1 min-h-0 w-full flex overflow-hidden relative">
       {/* Left Inbox Sidebar — hidden on mobile when viewing a thread or Buy Lists */}
       <div
         className={`h-full w-full md:w-auto shrink-0 ${
@@ -531,6 +618,8 @@ export default function App() {
           onOpenCompose={() => setShowCompose(true)}
           onOpenProfile={() => setShowProfile(true)}
           onOpenNote={() => setShowNote(true)}
+          onOpenHelp={() => setShowHelp(true)}
+          onOpenSponsor={() => setShowSponsor(true)}
           onSignOut={handleSignOut}
         />
       </div>
@@ -592,6 +681,7 @@ export default function App() {
               onToggleReaction={handleToggleReaction}
               onTypingChange={(convId, isTyping) => chatClient.sendTyping(convId, isTyping)}
               onOpenCompose={() => setShowCompose(true)}
+              onNotify={showToast}
             />
           </div>
 
@@ -658,6 +748,15 @@ export default function App() {
         />
       )}
 
+      {showHelp && (
+        <HelpGuideModal
+          onClose={() => setShowHelp(false)}
+          onOpenSponsor={() => setShowSponsor(true)}
+        />
+      )}
+
+      {showSponsor && <SponsorModal onClose={closeSponsorModal} onNotify={showToast} />}
+
       {/* Quiet bottom toast */}
       {toast && (
         <div
@@ -672,6 +771,7 @@ export default function App() {
           {toast}
         </div>
       )}
+      </div>
     </div>
   )
 }
